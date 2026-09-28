@@ -3,7 +3,7 @@ import { BrowserRouter, Routes, Route } from "react-router-dom";
 import LandingPage from "./pages/LandingPage";
 import FormDailyOffice from "./pages/FormDailyOffice";
 import About from "./pages/about";
-import Services from "./pages/services";
+import Services from "./pages/Services";
 import Contact from "./pages/Contact";
 
 function App() {
