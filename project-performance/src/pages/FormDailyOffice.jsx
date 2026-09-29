@@ -31,12 +31,7 @@ function FormDailyOffice() {
                     data-aos="fade-up"
                     data-aos-delay="200"
                   >
-                    <h2>Schedule Your Appointment</h2>
-                    <p>
-                      Book your medical appointment in just a few simple steps.
-                      Our experienced healthcare professionals are ready to
-                      provide you with the best care possible.
-                    </p>
+                    <h2>Submit Your Daily</h2>
                   </div>
 
                   <div
@@ -187,18 +182,6 @@ function FormDailyOffice() {
                         </div>
                       </div>
                     </form>
-                  </div>
-
-                  <div
-                    className="emergency-info"
-                    data-aos="fade-up"
-                    data-aos-delay="500"
-                  >
-                    <p>
-                      <i className="bi bi-exclamation-triangle"></i> For medical
-                      emergencies, please call <strong>911</strong>
-                      or go to the nearest emergency room.
-                    </p>
                   </div>
                 </div>
               </div>

@@ -6217,3 +6217,32 @@ section,
   padding-bottom: 60px;
   /* Add your styles here */
 }
+
+.login-link {
+  padding: 8px 16px !important;
+  border-radius: 6px;
+  background: #0d6efd;
+  color: white !important;
+  transition: 0.3s;
+}
+
+.login-link:hover {
+  background: #0b5ed7;
+  color: white !important;
+}
+
+.login-page {
+  min-height: 100vh;
+  background-image: url("/assets/img/bg/abstract-bg-3.webp");
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+}
+
+.login-page .main {
+  background: transparent !important;
+}
+
+.login-page .appointment {
+  background: transparent !important;
+}

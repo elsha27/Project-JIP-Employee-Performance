@@ -40,7 +40,9 @@ function Header() {
           <nav id="navmenu" className="navmenu">
             <ul>
               <li>
-                <NavLink to="/" end>Home</NavLink>
+                <NavLink to="/" end>
+                  Home
+                </NavLink>
               </li>
               <li>
                 <NavLink to="/about">About</NavLink>
@@ -52,6 +54,11 @@ function Header() {
 
               <li>
                 <NavLink to="/contact">Contact</NavLink>
+              </li>
+              <li>
+                <NavLink to="/login" className="login-link">
+                  Login
+                </NavLink>
               </li>
             </ul>
             <i className="mobile-nav-toggle d-xl-none bi bi-list"></i>
