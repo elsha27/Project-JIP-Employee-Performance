@@ -6231,18 +6231,63 @@ section,
   color: white !important;
 }
 
-.login-page {
-  min-height: 100vh;
-  background-image: url("/assets/img/bg/abstract-bg-3.webp");
-  background-size: cover;
-  background-position: center;
-  background-repeat: no-repeat;
+/* =========================
+   LOGIN PAGE
+========================= */
+
+.login-page .hero {
+  min-height: calc(100vh - 150px);
+  padding: 60px 0;
 }
 
+/* Hilangkan kotak putih besar */
+.login-page .hero-visual {
+  background: transparent !important;
+  box-shadow: none !important;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+
+/* Card login */
+.login-page .login-wrapper {
+  background: #ffffff !important;
+  border-radius: 16px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.08);
+  padding: 40px;
+  width: 100%;
+  max-width: 600px;
+}
+
+/* Hilangkan background section login dari template */
+.login-page .login {
+  background: transparent !important;
+  padding: 0 !important;
+}
+
+/* Pastikan card berada di tengah */
+.login-page .hero .row {
+  justify-content: center;
+}
+
+/* Jangan ada background putih dari main */
 .login-page .main {
   background: transparent !important;
 }
 
-.login-page .appointment {
-  background: transparent !important;
+.login-page .btn-book {
+  background-color: #0d6efd !important;
+  color: white !important;
+  border: none !important;
+  border-radius: 8px !important;
+  padding: 14px 60px;
+  font-size: 16px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: 0.3s;
 }
+
+.login-page .btn-book:hover {
+  background-color: #0b5ed7 !important;
+}
+

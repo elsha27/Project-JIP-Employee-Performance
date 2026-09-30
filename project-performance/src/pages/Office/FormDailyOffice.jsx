@@ -1,5 +1,5 @@
-import Header from "../components/header";
-import Footer from "../components/footer";
+import Header from "../../components/header";
+import Footer from "../../components/footer";
 
 function FormDailyOffice() {
   return (
@@ -7,19 +7,7 @@ function FormDailyOffice() {
       <Header />
 
       <main className="main">
-        <div className="page-title">
-          
-          <nav className="breadcrumbs">
-            <div className="container">
-              <ol>
-                <li>
-                  <a href="index.html">Home</a>
-                </li>
-                <li className="current">Appointment</li>
-              </ol>
-            </div>
-          </nav>
-        </div>
+        <div className="page-title"></div>
 
         <section id="appointmnet" className="appointmnet section">
           <div className="container" data-aos="fade-up" data-aos-delay="100">
@@ -199,7 +187,6 @@ function FormDailyOffice() {
       >
         <i className="bi bi-arrow-up-short"></i>
       </a>
-
     </div>
   );
 }
