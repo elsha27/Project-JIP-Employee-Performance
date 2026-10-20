@@ -32,7 +32,7 @@ function Login() {
                         <form
                           onSubmit={(e) => {
                             e.preventDefault();
-                            navigate("/form-daily-office");
+                            navigate("/DashboardSPV");
                           }}
                           className="php-email-form"
                         >

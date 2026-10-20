@@ -6,6 +6,7 @@ import About from "./pages/about";
 import Services from "./pages/Services";
 import Contact from "./pages/Contact";
 import Login from "./pages/Login";
+import DashboardSPV from "./pages/SPV/dashboard_spv";
 
 function App() {
   return (
@@ -17,6 +18,7 @@ function App() {
         <Route path="/services" element={<Services />} />
         <Route path="/Contact" element={<Contact />} />
         <Route path="/Login" element={<Login />} />
+        <Route path="/DashboardSPV" element={<DashboardSPV />} />
       </Routes>
     </BrowserRouter>
   );
