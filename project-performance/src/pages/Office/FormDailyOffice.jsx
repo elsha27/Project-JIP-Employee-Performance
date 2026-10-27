@@ -1,24 +1,10 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
+import { useNavigate } from "react-router-dom";
 import Header from "../../components/header";
 import Footer from "../../components/footer";
+import { supabase } from "../../lib/supabase";
+import "../../../public/assets/css/main.css";
 
-// TODO: ganti dengan data dari database / API
-const SPK_LIST = [
-  { id: "20260901117", nama: "UTM WTH" },
-  { id: "20260901158", nama: "UTM ONPLOT" },
-  { id: "20260900958", nama: "UTM WALKTROUGH AREA 4" },
-  { id: "20260901640", nama: "UTM PARTIAL/50" },
-];
-
-// TODO: ganti dengan data dari database / API (difilter berdasarkan spkId)
-const SEGMENT_LIST = [
-  { id: 1, spkId: "20260901117", no: 19, nama: "8209NE-XXX-4''-3N28B" },
-  { id: 2, spkId: "20260901158", no: 1, nama: "PF-391-3''-C1" },
-  { id: 3, spkId: "20260900958", no: 4, nama: "824NC-PF-XXX-3''-C1-4N13D" },
-  { id: 4, spkId: "20260900958", no: 6, nama: "824NC-PF-XXX-4''-C1-4N12D" },
-];
-
-const JENIS_PEKERJAAN = ["Reporting", "Drawing", "Marking Sleeve", "Print Close Report"];
 const STATUS_LIST = ["Finish", "Continue", "Partial", "Revisi"];
 const KATEGORI_LAIN = [
   "Copy data tim lapangan",
@@ -27,447 +13,646 @@ const KATEGORI_LAIN = [
   "Lainnya",
 ];
 
-const emptyPekerjaan = () => ({
-  jenis: "",
-  spkId: "",
+const emptySegment = () => ({
   segmentId: "",
+  status: "",
   jointDari: "",
   jointSampai: "",
-  status: "",
   progress: "",
   catatan: "",
 });
 
+// Satu blok SPK bisa berisi beberapa segment
+const emptySpk = () => ({ spkId: "", segments: [emptySegment()] });
+
 const emptyKegiatan = () => ({ kategori: "", keterangan: "" });
+
+const pad = (n) => String(n + 1).padStart(2, "0");
 
 function FormDailyOffice() {
   const [header, setHeader] = useState({
-    nama: "", // TODO: isi otomatis dari login
-    posisi: "",
+    nama: "", // diisi otomatis dari data karyawan yang login
+    posisi: "", // diisi otomatis dari data karyawan yang login
     tanggal: "",
     jamMasuk: "",
     jamPulang: "",
     catatan: "",
   });
-  const [pekerjaan, setPekerjaan] = useState([emptyPekerjaan()]);
+
+  const [employeeNoBatch, setEmployeeNoBatch] = useState("");
+  const [spkList, setSpkList] = useState([]);
+  const [segmentList, setSegmentList] = useState([]);
+
+  useEffect(() => {
+    const fetchData = async () => {
+      // Mengambil data SPK
+      const { data: spkData, error: spkError } = await supabase
+        .from("spk")
+        .select("spk_number")
+        .order("spk_number");
+
+      if (spkError) {
+        console.error("Gagal mengambil SPK:", spkError.message);
+      } else {
+        setSpkList(spkData ?? []);
+      }
+
+      // Mengambil data segmen
+      const { data: segmentData, error: segmentError } = await supabase
+        .from("segments")
+        .select("work_order, spk_number, no_segment, segment_desc");
+
+      if (segmentError) {
+        console.error("Gagal mengambil segmen:", segmentError.message);
+      } else {
+        setSegmentList(segmentData ?? []);
+      }
+
+      // Mengambil data karyawan yang sedang login
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+
+      if (user) {
+        const { data: emp, error: empError } = await supabase
+          .from("employees")
+          .select("no_batch, employee_name, employee_position")
+          .eq("user_id", user.id)
+          .maybeSingle();
+
+        if (empError) {
+          console.error("Gagal mengambil data karyawan:", empError.message);
+        } else if (emp) {
+          setEmployeeNoBatch(emp.no_batch);
+          setHeader((h) => ({
+            ...h,
+            nama: emp.employee_name,
+            posisi: emp.employee_position,
+          }));
+        }
+      }
+    };
+
+    fetchData();
+  }, []);
+
+  const [spkBlocks, setSpkBlocks] = useState([emptySpk()]);
   const [kegiatan, setKegiatan] = useState([emptyKegiatan()]);
   const [error, setError] = useState("");
   const [sent, setSent] = useState(false);
+  const [saving, setSaving] = useState(false);
 
   const onHeader = (e) =>
     setHeader({ ...header, [e.target.name]: e.target.value });
 
-  const onPekerjaan = (i, e) => {
+  /* ---------- SPK & segment ---------- */
+  const updateSpk = (i, spkId) =>
+    setSpkBlocks((blocks) =>
+      blocks.map((b, idx) =>
+        idx !== i
+          ? b
+          : {
+              ...b,
+              spkId,
+              // reset segment saat SPK berubah
+              segments: b.segments.map((s) => ({ ...s, segmentId: "" })),
+            },
+      ),
+    );
+
+  const updateSegment = (i, j, e) => {
     const { name, value } = e.target;
-    setPekerjaan((rows) =>
-      rows.map((r, idx) => {
-        if (idx !== i) return r;
-        const next = { ...r, [name]: value };
-        if (name === "spkId") next.segmentId = ""; // reset segment saat SPK berubah
-        return next;
-      })
+    setSpkBlocks((blocks) =>
+      blocks.map((b, bi) =>
+        bi !== i
+          ? b
+          : {
+              ...b,
+              segments: b.segments.map((s, si) =>
+                si === j ? { ...s, [name]: value } : s,
+              ),
+            },
+      ),
     );
   };
 
+  const addSegment = (i) =>
+    setSpkBlocks((blocks) =>
+      blocks.map((b, bi) =>
+        bi === i ? { ...b, segments: [...b.segments, emptySegment()] } : b,
+      ),
+    );
+
+  const removeSegment = (i, j) =>
+    setSpkBlocks((blocks) =>
+      blocks.map((b, bi) =>
+        bi === i
+          ? { ...b, segments: b.segments.filter((_, si) => si !== j) }
+          : b,
+      ),
+    );
+
+  const addSpk = () => setSpkBlocks((blocks) => [...blocks, emptySpk()]);
+
+  const removeSpk = (i) =>
+    setSpkBlocks((blocks) => blocks.filter((_, idx) => idx !== i));
+
+  /* ---------- Kegiatan lain ---------- */
   const onKegiatan = (i, e) => {
     const { name, value } = e.target;
     setKegiatan((rows) =>
-      rows.map((r, idx) => (idx === i ? { ...r, [name]: value } : r))
+      rows.map((r, idx) => (idx === i ? { ...r, [name]: value } : r)),
     );
   };
 
+  /* ---------- Validasi & kirim ---------- */
   const validate = () => {
     if (header.jamPulang <= header.jamMasuk) {
-      return "Jam pulang harus lebih besar dari jam masuk.";
+      return "Jam selesai harus lebih besar dari jam mulai.";
     }
-    for (const r of pekerjaan) {
-      if (r.jointDari && r.jointSampai && Number(r.jointSampai) < Number(r.jointDari)) {
-        return "Joint sampai tidak boleh lebih kecil dari joint dari.";
+    for (const b of spkBlocks) {
+      for (const s of b.segments) {
+        if (
+          s.jointDari &&
+          s.jointSampai &&
+          Number(s.jointSampai) < Number(s.jointDari)
+        ) {
+          return "Joint akhir tidak boleh lebih kecil dari joint awal.";
+        }
       }
     }
     return "";
   };
 
-  const onSubmit = (e) => {
+  const onSubmit = async (e) => {
     e.preventDefault();
     setSent(false);
+
     const msg = validate();
     setError(msg);
     if (msg) return;
 
-    const payload = { ...header, pekerjaan, kegiatan };
-    console.log(payload); // TODO: kirim ke API
+    if (!employeeNoBatch) {
+      setError("Data karyawan belum termuat. Coba login ulang.");
+      return;
+    }
+
+    // Satu baris database per segment
+    const rowsPekerjaan = spkBlocks.flatMap((b) =>
+      b.segments.map((s) => ({
+        no_batch: employeeNoBatch,
+        report_date: header.tanggal,
+        clock_in: header.jamMasuk,
+        clock_out: header.jamPulang,
+        spk_number: Number(b.spkId),
+        work_order: Number(s.segmentId),
+        start_joint: s.jointDari === "" ? null : Number(s.jointDari),
+        end_joint: s.jointSampai === "" ? null : Number(s.jointSampai),
+        notes_report: s.catatan || null,
+        status_report: s.status,
+        progress: s.progress === "" ? null : Number(s.progress),
+        other_activities: null,
+        notes_other_activities: null,
+        // catatan / kendala (harian) belum disimpan (kolomnya belum ada di tabel)
+      })),
+    );
+
+    // Satu baris database per kegiatan lain (yang kategorinya diisi)
+    const rowsKegiatan = kegiatan
+      .filter((k) => k.kategori)
+      .map((k) => ({
+        no_batch: employeeNoBatch,
+        report_date: header.tanggal,
+        clock_in: header.jamMasuk,
+        clock_out: header.jamPulang,
+        spk_number: null,
+        work_order: null,
+        start_joint: null,
+        end_joint: null,
+        notes_report: null,
+        status_report: null,
+        progress: null,
+        other_activities: k.kategori,
+        notes_other_activities: k.keterangan || null,
+      }));
+
+    setSaving(true);
+    const { error: insertError } = await supabase
+      .from("daily_report_admin")
+      .insert([...rowsPekerjaan, ...rowsKegiatan]);
+    setSaving(false);
+
+    if (insertError) {
+      console.error(insertError);
+      setError("Gagal menyimpan daily: " + insertError.message);
+      return;
+    }
+
     setSent(true);
+
+    // Kosongkan form (nama & posisi tetap)
+    setHeader((h) => ({
+      ...h,
+      tanggal: "",
+      jamMasuk: "",
+      jamPulang: "",
+      catatan: "",
+    }));
+    setSpkBlocks([emptySpk()]);
+    setKegiatan([emptyKegiatan()]);
+  };
+
+  const navigate = useNavigate();
+
+  const handleLogout = async () => {
+    await supabase.auth.signOut();
+    navigate("/LandingPage", { replace: true });
   };
 
   return (
-    <div className="appointment-page">
+    <div className="appointment-page df-page">
       <Header />
 
       <main className="main">
         <div className="page-title"></div>
+        <p></p>
+        <div className="df-wrap">
+          <div className="df-title">
+            <h1>Submit Your Daily</h1>
+          </div>
 
-        <section id="appointmnet" className="appointmnet section">
-          <div className="container" data-aos="fade-up" data-aos-delay="100">
-            <div className="row">
-              <div className="col-lg-8 mx-auto">
-                <div className="booking-wrapper">
-                  <div
-                    className="booking-header text-center"
-                    data-aos="fade-up"
-                    data-aos-delay="200"
-                  >
-                    <h2>Submit Your Daily</h2>
-                  </div>
-
-                  <div
-                    className="booking-steps"
-                    data-aos="fade-up"
-                    data-aos-delay="300"
-                  >
-                    <div className="step">
-                      <div className="step-icon">
-                        <i className="bi bi-calendar-check"></i>
-                      </div>
-                      <div className="step-content">
-                        <h4>Data Harian</h4>
-                        <p>Isi tanggal dan jam kerja</p>
-                      </div>
-                    </div>
-                    <div className="step">
-                      <div className="step-icon">
-                        <i className="bi bi-clock"></i>
-                      </div>
-                      <div className="step-content">
-                        <h4>Detail Pekerjaan</h4>
-                        <p>Pilih SPK, segment, dan status</p>
-                      </div>
-                    </div>
-                    <div className="step">
-                      <div className="step-icon">
-                        <i className="bi bi-person-check"></i>
-                      </div>
-                      <div className="step-content">
-                        <h4>Kirim Daily</h4>
-                        <p>Cek kembali lalu kirim laporan</p>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div
-                    className="appointment-form"
-                    data-aos="fade-up"
-                    data-aos-delay="400"
-                  >
-                    <form onSubmit={onSubmit} className="php-email-form">
-                      <div className="row gy-4">
-                        {/* ===== HEADER ===== */}
-                        <div className="col-md-6">
-                          <input
-                            type="text"
-                            name="nama"
-                            className="form-control"
-                            placeholder="Nama Karyawan"
-                            value={header.nama}
-                            onChange={onHeader}
-                            required
-                          />
-                        </div>
-                        <div className="col-md-6">
-                          <select
-                            name="posisi"
-                            className="form-select"
-                            value={header.posisi}
-                            onChange={onHeader}
-                            required
-                          >
-                            <option value="">Pilih Posisi</option>
-                            <option value="reporting">Reporting / Admin</option>
-                            <option value="drawing">Drawing</option>
-                          </select>
-                        </div>
-                        <div className="col-md-6">
-                          <input
-                            type="date"
-                            name="tanggal"
-                            className="form-control"
-                            value={header.tanggal}
-                            onChange={onHeader}
-                            required
-                          />
-                        </div>
-                        <div className="col-md-3">
-                          <input
-                            type="time"
-                            name="jamMasuk"
-                            className="form-control"
-                            title="Jam Masuk"
-                            value={header.jamMasuk}
-                            onChange={onHeader}
-                            required
-                          />
-                        </div>
-                        <div className="col-md-3">
-                          <input
-                            type="time"
-                            name="jamPulang"
-                            className="form-control"
-                            title="Jam Pulang"
-                            value={header.jamPulang}
-                            onChange={onHeader}
-                            required
-                          />
-                        </div>
-
-                        {/* ===== DETAIL PEKERJAAN ===== */}
-                        <div className="col-12">
-                          <h4>Detail Pekerjaan</h4>
-                        </div>
-
-                        {pekerjaan.map((row, i) => (
-                          <div className="col-12" key={i}>
-                            <div className="row gy-4">
-                              <div className="col-md-6">
-                                <select
-                                  name="jenis"
-                                  className="form-select"
-                                  value={row.jenis}
-                                  onChange={(e) => onPekerjaan(i, e)}
-                                  required
-                                >
-                                  <option value="">Pilih Jenis Pekerjaan</option>
-                                  {JENIS_PEKERJAAN.map((j) => (
-                                    <option key={j} value={j}>
-                                      {j}
-                                    </option>
-                                  ))}
-                                </select>
-                              </div>
-                              <div className="col-md-6">
-                                <select
-                                  name="spkId"
-                                  className="form-select"
-                                  value={row.spkId}
-                                  onChange={(e) => onPekerjaan(i, e)}
-                                  required
-                                >
-                                  <option value="">Pilih SPK</option>
-                                  {SPK_LIST.map((s) => (
-                                    <option key={s.id} value={s.id}>
-                                      {s.id} - {s.nama}
-                                    </option>
-                                  ))}
-                                </select>
-                              </div>
-                              <div className="col-md-12">
-                                <select
-                                  name="segmentId"
-                                  className="form-select"
-                                  value={row.segmentId}
-                                  onChange={(e) => onPekerjaan(i, e)}
-                                  disabled={!row.spkId}
-                                  required
-                                >
-                                  <option value="">Pilih Segment</option>
-                                  {SEGMENT_LIST.filter(
-                                    (s) => s.spkId === row.spkId
-                                  ).map((s) => (
-                                    <option key={s.id} value={s.id}>
-                                      {s.no}. {s.nama}
-                                    </option>
-                                  ))}
-                                </select>
-                              </div>
-                              <div className="col-md-3">
-                                <input
-                                  type="number"
-                                  name="jointDari"
-                                  className="form-control"
-                                  placeholder="Joint dari"
-                                  min="1"
-                                  value={row.jointDari}
-                                  onChange={(e) => onPekerjaan(i, e)}
-                                />
-                              </div>
-                              <div className="col-md-3">
-                                <input
-                                  type="number"
-                                  name="jointSampai"
-                                  className="form-control"
-                                  placeholder="Joint sampai"
-                                  min="1"
-                                  value={row.jointSampai}
-                                  onChange={(e) => onPekerjaan(i, e)}
-                                />
-                              </div>
-                              <div className="col-md-3">
-                                <select
-                                  name="status"
-                                  className="form-select"
-                                  value={row.status}
-                                  onChange={(e) => onPekerjaan(i, e)}
-                                  required
-                                >
-                                  <option value="">Status</option>
-                                  {STATUS_LIST.map((s) => (
-                                    <option key={s} value={s}>
-                                      {s}
-                                    </option>
-                                  ))}
-                                </select>
-                              </div>
-                              <div className="col-md-3">
-                                <input
-                                  type="number"
-                                  name="progress"
-                                  className="form-control"
-                                  placeholder="Progress % (opsional)"
-                                  min="0"
-                                  max="100"
-                                  value={row.progress}
-                                  onChange={(e) => onPekerjaan(i, e)}
-                                />
-                              </div>
-                              <div className="col-12">
-                                <input
-                                  type="text"
-                                  name="catatan"
-                                  className="form-control"
-                                  placeholder="Catatan baris (opsional), contoh: foto mid pkm"
-                                  value={row.catatan}
-                                  onChange={(e) => onPekerjaan(i, e)}
-                                />
-                              </div>
-                              {pekerjaan.length > 1 && (
-                                <div className="col-12">
-                                  <button
-                                    type="button"
-                                    className="btn-book"
-                                    onClick={() =>
-                                      setPekerjaan(
-                                        pekerjaan.filter((_, idx) => idx !== i)
-                                      )
-                                    }
-                                  >
-                                    Hapus Baris
-                                  </button>
-                                </div>
-                              )}
-                            </div>
-                          </div>
-                        ))}
-
-                        <div className="col-12">
-                          <button
-                            type="button"
-                            className="btn-book"
-                            onClick={() =>
-                              setPekerjaan([...pekerjaan, emptyPekerjaan()])
-                            }
-                          >
-                            + Tambah Pekerjaan
-                          </button>
-                        </div>
-
-                        {/* ===== KEGIATAN LAIN ===== */}
-                        <div className="col-12">
-                          <h4>Kegiatan Lain (non-SPK)</h4>
-                        </div>
-
-                        {kegiatan.map((row, i) => (
-                          <div className="col-12" key={i}>
-                            <div className="row gy-4">
-                              <div className="col-md-6">
-                                <select
-                                  name="kategori"
-                                  className="form-select"
-                                  value={row.kategori}
-                                  onChange={(e) => onKegiatan(i, e)}
-                                >
-                                  <option value="">Pilih Kategori Kegiatan</option>
-                                  {KATEGORI_LAIN.map((k) => (
-                                    <option key={k} value={k}>
-                                      {k}
-                                    </option>
-                                  ))}
-                                </select>
-                              </div>
-                              <div className="col-md-6">
-                                <input
-                                  type="text"
-                                  name="keterangan"
-                                  className="form-control"
-                                  placeholder="Keterangan (opsional)"
-                                  value={row.keterangan}
-                                  onChange={(e) => onKegiatan(i, e)}
-                                />
-                              </div>
-                              {kegiatan.length > 1 && (
-                                <div className="col-12">
-                                  <button
-                                    type="button"
-                                    className="btn-book"
-                                    onClick={() =>
-                                      setKegiatan(
-                                        kegiatan.filter((_, idx) => idx !== i)
-                                      )
-                                    }
-                                  >
-                                    Hapus Kegiatan
-                                  </button>
-                                </div>
-                              )}
-                            </div>
-                          </div>
-                        ))}
-
-                        <div className="col-12">
-                          <button
-                            type="button"
-                            className="btn-book"
-                            onClick={() =>
-                              setKegiatan([...kegiatan, emptyKegiatan()])
-                            }
-                          >
-                            + Tambah Kegiatan
-                          </button>
-                        </div>
-
-                        {/* ===== CATATAN UMUM ===== */}
-                        <div className="col-12">
-                          <textarea
-                            name="catatan"
-                            className="form-control"
-                            rows="4"
-                            placeholder="Catatan harian (opsional)"
-                            value={header.catatan}
-                            onChange={onHeader}
-                          ></textarea>
-                        </div>
-
-                        <div className="col-12">
-                          {error && (
-                            <div className="error-message" style={{ display: "block" }}>
-                              {error}
-                            </div>
-                          )}
-                          {sent && (
-                            <div className="sent-message" style={{ display: "block" }}>
-                              Daily berhasil dikirim. Terima kasih!
-                            </div>
-                          )}
-                          <button type="submit" className="btn-book">
-                            Kirim Daily
-                          </button>
-                        </div>
-                      </div>
-                    </form>
-                  </div>
+          <form onSubmit={onSubmit}>
+            {/* ===== 01 INFORMASI KARYAWAN ===== */}
+            <section className="df-card">
+              <div className="df-card-head">
+                <span className="df-badge">01</span>
+                <div>
+                  <h3>Informasi karyawan</h3>
                 </div>
               </div>
+
+              {/* Baris 1: nama & posisi */}
+              <div className="df-grid">
+                <label className="df-field">
+                  <span>Nama karyawan</span>
+                  <input
+                    type="text"
+                    name="nama"
+                    placeholder="Nama Karyawan"
+                    value={header.nama}
+                    readOnly
+                    required
+                  />
+                </label>
+                <label className="df-field">
+                  <span>Posisi</span>
+                  <input
+                    type="text"
+                    name="posisi"
+                    placeholder="Posisi"
+                    value={header.posisi}
+                    readOnly
+                    required
+                  />
+                </label>
+              </div>
+
+              {/* Baris 2: tanggal, jam mulai, jam selesai */}
+              <div className="df-grid df-grid-3">
+                <label className="df-field">
+                  <span>
+                    Tanggal laporan <span className="df-req">*</span>
+                  </span>
+                  <input
+                    type="date"
+                    name="tanggal"
+                    value={header.tanggal}
+                    onChange={onHeader}
+                    required
+                  />
+                </label>
+                <label className="df-field">
+                  <span>
+                    Jam Datang <span className="df-req">*</span>
+                  </span>
+                  <input
+                    type="time"
+                    name="jamMasuk"
+                    value={header.jamMasuk}
+                    onChange={onHeader}
+                    required
+                  />
+                </label>
+                <label className="df-field">
+                  <span>
+                    Jam Pulang <span className="df-req">*</span>
+                  </span>
+                  <input
+                    type="time"
+                    name="jamPulang"
+                    value={header.jamPulang}
+                    onChange={onHeader}
+                    required
+                  />
+                </label>
+              </div>
+            </section>
+
+            {/* ===== 02 SPK DAN HASIL PEKERJAAN ===== */}
+            <section className="df-card">
+              <div className="df-card-head">
+                <span className="df-badge">02</span>
+                <div>
+                  <h3>Daily Report</h3>
+                </div>
+              </div>
+
+              {spkBlocks.map((block, i) => {
+                const segmentOptions = segmentList.filter(
+                  (segment) =>
+                    String(segment.spk_number) === String(block.spkId),
+                );
+
+                return (
+                  <div className="df-spk" key={i}>
+                    {spkBlocks.length > 1 && (
+                      <div className="df-spk-head">
+                        <span>SPK {pad(i)}</span>
+                        <button
+                          type="button"
+                          className="df-btn-danger"
+                          onClick={() => removeSpk(i)}
+                        >
+                          Hapus SPK
+                        </button>
+                      </div>
+                    )}
+
+                    <label className="df-field">
+                      <span>
+                        Nomor SPK <span className="df-req">*</span>
+                      </span>
+                      <select
+                        value={block.spkId}
+                        onChange={(e) => updateSpk(i, e.target.value)}
+                        required
+                      >
+                        <option value="">Pilih SPK</option>
+                        {spkList.map((spk) => (
+                          <option key={spk.spk_number} value={spk.spk_number}>
+                            {spk.spk_number}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+
+                    <div className="df-subhead">
+                      <div>
+                        <strong>Detail segment</strong>
+                      </div>
+                      <button
+                        type="button"
+                        className="df-btn-outline"
+                        onClick={() => addSegment(i)}
+                      >
+                        + Tambah segment
+                      </button>
+                    </div>
+
+                    {block.segments.map((seg, j) => (
+                      <div className="df-segment" key={j}>
+                        <div className="df-segment-title">
+                          <span>
+                            <span className="df-segment-no">{pad(j)}</span>
+                            Segment pekerjaan
+                          </span>
+                          {block.segments.length > 1 && (
+                            <button
+                              type="button"
+                              className="df-btn-danger"
+                              onClick={() => removeSegment(i, j)}
+                            >
+                              Hapus
+                            </button>
+                          )}
+                        </div>
+
+                        <div className="df-grid">
+                          <label className="df-field df-full">
+                            <span>
+                              Kode segment / line number{" "}
+                              <span className="df-req">*</span>
+                            </span>
+                            <select
+                              name="segmentId"
+                              value={seg.segmentId}
+                              onChange={(e) => updateSegment(i, j, e)}
+                              required
+                              disabled={!block.spkId}
+                            >
+                              <option value="">Pilih Segment</option>
+                              {segmentOptions.map((segment) => (
+                                <option
+                                  key={segment.work_order}
+                                  value={segment.work_order}
+                                >
+                                  {segment.no_segment}. {segment.segment_desc}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+
+                          <label className="df-field">
+                            <span>
+                              Status <span className="df-req">*</span>
+                            </span>
+                            <select
+                              name="status"
+                              value={seg.status}
+                              onChange={(e) => updateSegment(i, j, e)}
+                              required
+                            >
+                              <option value="">Pilih status</option>
+                              {STATUS_LIST.map((s) => (
+                                <option key={s} value={s}>
+                                  {s}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+
+                          <label className="df-field">
+                            <span>Progress % (opsional)</span>
+                            <input
+                              type="number"
+                              name="progress"
+                              placeholder="0 - 100"
+                              min="0"
+                              max="100"
+                              value={seg.progress}
+                              onChange={(e) => updateSegment(i, j, e)}
+                            />
+                          </label>
+
+                          <label className="df-field">
+                            <span>Joint awal</span>
+                            <input
+                              type="number"
+                              name="jointDari"
+                              placeholder="Joint awal"
+                              min="1"
+                              value={seg.jointDari}
+                              onChange={(e) => updateSegment(i, j, e)}
+                            />
+                          </label>
+
+                          <label className="df-field">
+                            <span>Joint akhir</span>
+                            <input
+                              type="number"
+                              name="jointSampai"
+                              placeholder="Joint akhir"
+                              min="1"
+                              value={seg.jointSampai}
+                              onChange={(e) => updateSegment(i, j, e)}
+                            />
+                          </label>
+
+                          <label className="df-field df-full">
+                            <span>Catatan segment (opsional)</span>
+                            <input
+                              type="text"
+                              name="catatan"
+                              placeholder="Contoh: foto mid pkm"
+                              value={seg.catatan}
+                              onChange={(e) => updateSegment(i, j, e)}
+                            />
+                          </label>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                );
+              })}
+
+              <button type="button" className="df-btn-dashed" onClick={addSpk}>
+                + Tambah SPK
+              </button>
+            </section>
+
+            {/* ===== 03 KEGIATAN LAIN ===== */}
+            <section className="df-card">
+              <div className="df-card-head">
+                <span className="df-badge">03</span>
+                <div>
+                  <h3>Kegiatan lain</h3>
+                  <p>Opsional. Isi jika ada kegiatan di luar pekerjaan SPK.</p>
+                </div>
+              </div>
+
+              {kegiatan.map((row, i) => (
+                <div className="df-kegiatan" key={i}>
+                  <div className="df-grid">
+                    <label className="df-field">
+                      <span>Kategori kegiatan</span>
+                      <select
+                        name="kategori"
+                        value={row.kategori}
+                        onChange={(e) => onKegiatan(i, e)}
+                      >
+                        <option value="">Pilih Kategori Kegiatan</option>
+                        {KATEGORI_LAIN.map((k) => (
+                          <option key={k} value={k}>
+                            {k}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="df-field">
+                      <span>Keterangan (opsional)</span>
+                      <input
+                        type="text"
+                        name="keterangan"
+                        placeholder="Keterangan"
+                        value={row.keterangan}
+                        onChange={(e) => onKegiatan(i, e)}
+                      />
+                    </label>
+                  </div>
+                  {kegiatan.length > 1 && (
+                    <div className="df-kegiatan-remove">
+                      <button
+                        type="button"
+                        className="df-btn-danger"
+                        onClick={() =>
+                          setKegiatan(kegiatan.filter((_, idx) => idx !== i))
+                        }
+                      >
+                        Hapus kegiatan
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ))}
+
+              <button
+                type="button"
+                className="df-btn-dashed"
+                onClick={() => setKegiatan([...kegiatan, emptyKegiatan()])}
+              >
+                + Tambah kegiatan
+              </button>
+            </section>
+
+            {/* ===== 04 JAM KERJA DAN CATATAN ===== */}
+            <section className="df-card">
+              <div className="df-card-head">
+                <span className="df-badge">04</span>
+                <div>
+                  <h3>Catatan</h3>
+                </div>
+              </div>
+
+              <div className="df-grid">
+                <label className="df-field df-full">
+                  <textarea
+                    name="catatan"
+                    rows="4"
+                    placeholder="Contoh: kendala akses area, pekerjaan tertunda, atau catatan penting lainnya."
+                    value={header.catatan}
+                    onChange={onHeader}
+                  ></textarea>
+                </label>
+              </div>
+            </section>
+
+            {error && <div className="df-alert df-alert-error">{error}</div>}
+            {sent && (
+              <div className="df-alert df-alert-ok">
+                Daily berhasil dikirim. Terima kasih!
+              </div>
+            )}
+
+            {/* ===== KIRIM ===== */}
+            <div className="df-actions">
+              <button
+                type="submit"
+                className="df-btn-primary"
+                disabled={saving}
+              >
+                {saving ? "Menyimpan..." : "Kirim Daily Report →"}
+              </button>
+
+              <button
+                type="button"
+                className="df-btn-logout"
+                onClick={handleLogout}
+              >
+                <i className="bi bi-box-arrow-right" /> Logout
+              </button>
             </div>
-          </div>
-        </section>
+          </form>
+        </div>
       </main>
 
       <Footer />

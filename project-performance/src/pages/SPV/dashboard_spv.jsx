@@ -1,5 +1,7 @@
 import { useState, useMemo } from "react";
 import "/public/assets/DashboardAdmin.css";
+import { useNavigate } from "react-router-dom";
+import { supabase } from "../../lib/supabase";
 
 /* Butuh: Bootstrap 5 CSS + Bootstrap Icons
    npm i bootstrap bootstrap-icons
@@ -10,37 +12,111 @@ import "/public/assets/DashboardAdmin.css";
 
 const MENU = [
   { label: "Dashboard", icon: "bi-speedometer2", active: true },
-  { label: "Go Pro", icon: "bi-rocket-takeoff", pill: { text: "Hot", type: "hot" } },
+  {
+    label: "Go Pro",
+    icon: "bi-rocket-takeoff",
+    pill: { text: "Hot", type: "hot" },
+  },
   { label: "Analytics", icon: "bi-graph-up" },
   { label: "Users", icon: "bi-people" },
   { label: "Products", icon: "bi-box-seam" },
   { label: "Orders", icon: "bi-bag-check" },
   { label: "Forms", icon: "bi-ui-checks", pill: { text: "New", type: "new" } },
-  { label: "Elements", icon: "bi-puzzle", pill: { text: "New", type: "new" }, sub: true },
+  {
+    label: "Elements",
+    icon: "bi-puzzle",
+    pill: { text: "New", type: "new" },
+    sub: true,
+  },
   { label: "Reports", icon: "bi-file-earmark-text" },
-  { label: "Messages", icon: "bi-chat-dots", pill: { text: "3", type: "count" } },
+  {
+    label: "Messages",
+    icon: "bi-chat-dots",
+    pill: { text: "3", type: "count" },
+  },
   { label: "Calendar", icon: "bi-calendar2" },
   { label: "Files", icon: "bi-folder2" },
   { label: "Pages", icon: "bi-file-earmark", sub: true },
 ];
 
 const STATS = [
-  { label: "Total Users", value: "12,445", delta: "+12.5%", up: true, icon: "bi-people" },
-  { label: "Revenue", value: "$54,320", delta: "+8.2%", up: true, icon: "bi-graph-up" },
-  { label: "Orders", value: "1,852", delta: "-2.1%", up: false, icon: "bi-bag-check" },
-  { label: "Avg. Response", value: "2.3s", delta: "+5.4%", up: true, icon: "bi-clock" },
+  {
+    label: "Total Users",
+    value: "12,445",
+    delta: "+12.5%",
+    up: true,
+    icon: "bi-people",
+  },
+  {
+    label: "Revenue",
+    value: "$54,320",
+    delta: "+8.2%",
+    up: true,
+    icon: "bi-graph-up",
+  },
+  {
+    label: "Orders",
+    value: "1,852",
+    delta: "-2.1%",
+    up: false,
+    icon: "bi-bag-check",
+  },
+  {
+    label: "Avg. Response",
+    value: "2.3s",
+    delta: "+5.4%",
+    up: true,
+    icon: "bi-clock",
+  },
 ];
 
 const ACTIVITY = [
-  { icon: "bi-person-plus", title: "New user registered", meta: "Priya Raman · Engineering · 2 minutes ago" },
-  { icon: "bi-bag-check", title: "Order #1234 completed", meta: "Shipped to Rotterdam, NL · 5 minutes ago" },
-  { icon: "bi-box-arrow-in-right", title: "Sign-in from a new device", meta: "Jane Smith · Chrome on macOS · 12 minutes ago" },
-  { icon: "bi-file-earmark-text", title: "Monthly revenue report exported", meta: "CSV · 4,812 rows · 24 minutes ago" },
-  { icon: "bi-currency-dollar", title: "Payment of $2,480 received", meta: "Invoice INV-2098 settled · 40 minutes ago" },
-  { icon: "bi-person-check", title: "Profile updated", meta: "Alex Kim · Design · 1 hour ago" },
+  {
+    icon: "bi-person-plus",
+    title: "New user registered",
+    meta: "Priya Raman · Engineering · 2 minutes ago",
+  },
+  {
+    icon: "bi-bag-check",
+    title: "Order #1234 completed",
+    meta: "Shipped to Rotterdam, NL · 5 minutes ago",
+  },
+  {
+    icon: "bi-box-arrow-in-right",
+    title: "Sign-in from a new device",
+    meta: "Jane Smith · Chrome on macOS · 12 minutes ago",
+  },
+  {
+    icon: "bi-file-earmark-text",
+    title: "Monthly revenue report exported",
+    meta: "CSV · 4,812 rows · 24 minutes ago",
+  },
+  {
+    icon: "bi-currency-dollar",
+    title: "Payment of $2,480 received",
+    meta: "Invoice INV-2098 settled · 40 minutes ago",
+  },
+  {
+    icon: "bi-person-check",
+    title: "Profile updated",
+    meta: "Alex Kim · Design · 1 hour ago",
+  },
 ];
 
-const MONTHS = ["Nov", "Dec", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct"];
+const MONTHS = [
+  "Nov",
+  "Dec",
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+];
 const SERIES = {
   "7D": {
     blue: [50, 31, 50, 13, 14, 47, 18, 37, 50, 51, 18, 46],
@@ -78,22 +154,35 @@ function smoothPath(pts) {
 }
 
 function RevenueChart({ range }) {
-  const W = 1000, H = 400;
-  const L = 85, R = 30, T = 20, B = 55;
-  const innerW = W - L - R, innerH = H - T - B;
+  const W = 1000,
+    H = 400;
+  const L = 85,
+    R = 30,
+    T = 20,
+    B = 55;
+  const innerW = W - L - R,
+    innerH = H - T - B;
   const max = 60;
 
   const toPts = (arr) =>
-    arr.map((v, i) => [L + (innerW * i) / (arr.length - 1), T + innerH - (innerH * v) / max]);
+    arr.map((v, i) => [
+      L + (innerW * i) / (arr.length - 1),
+      T + innerH - (innerH * v) / max,
+    ]);
 
   const blue = useMemo(() => toPts(SERIES[range].blue), [range]);
   const green = useMemo(() => toPts(SERIES[range].green), [range]);
   const baseY = T + innerH;
 
-  const area = (pts) => `${smoothPath(pts)} L ${pts[pts.length - 1][0]} ${baseY} L ${pts[0][0]} ${baseY} Z`;
+  const area = (pts) =>
+    `${smoothPath(pts)} L ${pts[pts.length - 1][0]} ${baseY} L ${pts[0][0]} ${baseY} Z`;
 
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Revenue overview chart">
+    <svg
+      viewBox={`0 0 ${W} ${H}`}
+      role="img"
+      aria-label="Revenue overview chart"
+    >
       <defs>
         <linearGradient id="gBlue" x1="0" y1="0" x2="0" y2="1">
           <stop offset="0%" stopColor="#2f5bea" stopOpacity="0.12" />
@@ -109,23 +198,52 @@ function RevenueChart({ range }) {
         const y = T + innerH - (innerH * v) / max;
         return (
           <g key={v}>
-            <line x1={L} x2={W - R} y1={y} y2={y} stroke="currentColor" strokeOpacity="0.15" strokeDasharray="4 4" />
-            <text x={L - 12} y={y + 4} textAnchor="end">{`$${v},000`.replace("$0,000", "$0")}</text>
+            <line
+              x1={L}
+              x2={W - R}
+              y1={y}
+              y2={y}
+              stroke="currentColor"
+              strokeOpacity="0.15"
+              strokeDasharray="4 4"
+            />
+            <text x={L - 12} y={y + 4} textAnchor="end">
+              {`$${v},000`.replace("$0,000", "$0")}
+            </text>
           </g>
         );
       })}
 
       {blue.map((p, i) => (
         <g key={MONTHS[i]}>
-          <line x1={p[0]} x2={p[0]} y1={baseY} y2={baseY + 6} stroke="currentColor" strokeOpacity="0.25" />
-          <text x={p[0]} y={baseY + 26} textAnchor="middle">{MONTHS[i]}</text>
+          <line
+            x1={p[0]}
+            x2={p[0]}
+            y1={baseY}
+            y2={baseY + 6}
+            stroke="currentColor"
+            strokeOpacity="0.25"
+          />
+          <text x={p[0]} y={baseY + 26} textAnchor="middle">
+            {MONTHS[i]}
+          </text>
         </g>
       ))}
 
       <path d={area(blue)} fill="url(#gBlue)" />
       <path d={area(green)} fill="url(#gGreen)" />
-      <path d={smoothPath(green)} fill="none" stroke="#0f9d82" strokeWidth="2.5" />
-      <path d={smoothPath(blue)} fill="none" stroke="#2f5bea" strokeWidth="2.5" />
+      <path
+        d={smoothPath(green)}
+        fill="none"
+        stroke="#0f9d82"
+        strokeWidth="2.5"
+      />
+      <path
+        d={smoothPath(blue)}
+        fill="none"
+        stroke="#2f5bea"
+        strokeWidth="2.5"
+      />
     </svg>
   );
 }
@@ -142,10 +260,17 @@ export default function DashboardSPV() {
   };
 
   const toggleFullscreen = () => {
-    if (!document.fullscreenElement) document.documentElement.requestFullscreen?.();
+    if (!document.fullscreenElement)
+      document.documentElement.requestFullscreen?.();
     else document.exitFullscreen?.();
   };
 
+  const navigate = useNavigate();
+
+  const handleLogout = async () => {
+    await supabase.auth.signOut();
+    navigate("/LandingPage", { replace: true });
+  };
   return (
     <div
       className={`metis-app ${collapsed ? "metis-collapsed" : ""} ${mobileOpen ? "metis-open" : ""}`}
@@ -158,21 +283,37 @@ export default function DashboardSPV() {
           <a className="logo" href="#!">
             <span className="logo-box">M</span> Metis
           </a>
-          <button className="metis-toggle" onClick={toggleSidebar} aria-label="Toggle sidebar">
+          <button
+            className="metis-toggle"
+            onClick={toggleSidebar}
+            aria-label="Toggle sidebar"
+          >
             <i className="bi bi-list" />
           </button>
         </div>
 
         <div className="metis-search d-none d-md-block">
-          <input type="search" placeholder="Search... (Ctrl+K)" aria-label="Search" />
+          <input
+            type="search"
+            placeholder="Search... (Ctrl+K)"
+            aria-label="Search"
+          />
           <i className="bi bi-search" />
         </div>
 
         <div className="metis-actions">
-          <button className="icon-btn" onClick={() => setDark((v) => !v)} aria-label="Toggle theme">
+          <button
+            className="icon-btn"
+            onClick={() => setDark((v) => !v)}
+            aria-label="Toggle theme"
+          >
             <i className={`bi ${dark ? "bi-moon" : "bi-brightness-high"}`} />
           </button>
-          <button className="icon-btn d-none d-sm-inline" onClick={toggleFullscreen} aria-label="Fullscreen">
+          <button
+            className="icon-btn d-none d-sm-inline"
+            onClick={toggleFullscreen}
+            aria-label="Fullscreen"
+          >
             <i className="bi bi-fullscreen" />
           </button>
           <button className="icon-btn" aria-label="Notifications">
@@ -184,6 +325,15 @@ export default function DashboardSPV() {
             <span className="d-none d-sm-inline">John Doe</span>
             <i className="bi bi-chevron-down" />
           </button>
+
+          <button
+            className="icon-btn"
+            onClick={handleLogout}
+            aria-label="Logout"
+            title="Logout"
+          >
+            <i className="bi bi-box-arrow-right" />
+          </button>
         </div>
       </header>
 
@@ -192,10 +342,15 @@ export default function DashboardSPV() {
         <ul className="metis-nav">
           {MENU.map((m) => (
             <li key={m.label}>
-              <a href="#!" className={`${m.active ? "active" : ""} ${m.sub ? "has-sub" : ""}`}>
+              <a
+                href="#!"
+                className={`${m.active ? "active" : ""} ${m.sub ? "has-sub" : ""}`}
+              >
                 <i className={`bi ${m.icon} ico`} />
                 <span>{m.label}</span>
-                {m.pill && <span className={`pill ${m.pill.type}`}>{m.pill.text}</span>}
+                {m.pill && (
+                  <span className={`pill ${m.pill.type}`}>{m.pill.text}</span>
+                )}
                 {m.sub && <i className="bi bi-chevron-down caret" />}
               </a>
             </li>
@@ -211,10 +366,19 @@ export default function DashboardSPV() {
             <p className="page-sub">Last 30 days · updated 5 minutes ago</p>
           </div>
           <div className="d-flex gap-2">
-            <button className="btn btn-primary px-4"><i className="bi bi-plus-lg me-2" />New Item</button>
-            <button className="btn btn-outline-secondary" aria-label="Refresh"><i className="bi bi-arrow-repeat" /></button>
-            <button className="btn btn-outline-secondary" aria-label="Download"><i className="bi bi-download" /></button>
-            <button className="btn btn-outline-secondary" aria-label="Settings"><i className="bi bi-gear" /></button>
+            <button className="btn btn-primary px-4">
+              <i className="bi bi-plus-lg me-2" />
+              New Item
+            </button>
+            <button className="btn btn-outline-secondary" aria-label="Refresh">
+              <i className="bi bi-arrow-repeat" />
+            </button>
+            <button className="btn btn-outline-secondary" aria-label="Download">
+              <i className="bi bi-download" />
+            </button>
+            <button className="btn btn-outline-secondary" aria-label="Settings">
+              <i className="bi bi-gear" />
+            </button>
           </div>
         </div>
 
@@ -223,12 +387,16 @@ export default function DashboardSPV() {
           {STATS.map((s) => (
             <div className="col-12 col-sm-6 col-xl-3" key={s.label}>
               <div className="metis-card stat-card">
-                <div className="stat-icon"><i className={`bi ${s.icon}`} /></div>
+                <div className="stat-icon">
+                  <i className={`bi ${s.icon}`} />
+                </div>
                 <div>
                   <div className="stat-label">{s.label}</div>
                   <div className="stat-value">{s.value}</div>
                   <div className={`stat-delta ${s.up ? "up" : "down"}`}>
-                    <i className={`bi ${s.up ? "bi-arrow-up" : "bi-arrow-down"} me-1`} />
+                    <i
+                      className={`bi ${s.up ? "bi-arrow-up" : "bi-arrow-down"} me-1`}
+                    />
                     {s.delta}
                   </div>
                 </div>
@@ -243,7 +411,11 @@ export default function DashboardSPV() {
             <div className="metis-card h-100">
               <div className="card-head">
                 <h5>Revenue Overview</h5>
-                <div className="btn-group btn-group-sm" role="group" aria-label="Range">
+                <div
+                  className="btn-group btn-group-sm"
+                  role="group"
+                  aria-label="Range"
+                >
                   {Object.keys(SERIES).map((r) => (
                     <button
                       key={r}
@@ -265,11 +437,15 @@ export default function DashboardSPV() {
           {/* Recent activity */}
           <div className="col-12 col-xl-4">
             <div className="metis-card h-100">
-              <div className="card-head"><h5>Recent Activity</h5></div>
+              <div className="card-head">
+                <h5>Recent Activity</h5>
+              </div>
               <ul className="activity-list">
                 {ACTIVITY.map((a) => (
                   <li className="activity-item" key={a.title}>
-                    <div className="activity-icon"><i className={`bi ${a.icon}`} /></div>
+                    <div className="activity-icon">
+                      <i className={`bi ${a.icon}`} />
+                    </div>
                     <div>
                       <div className="activity-title">{a.title}</div>
                       <div className="activity-meta">{a.meta}</div>

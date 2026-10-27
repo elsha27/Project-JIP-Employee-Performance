@@ -82,7 +82,7 @@ function LandingPage() {
                     data-aos="fade-right"
                     data-aos-delay="600"
                   >
-                    <a href="/form-daily-office" className="btn btn-primary">
+                    <a href="/login" className="btn btn-primary">
                       Daily Report
                     </a>
                   </div>

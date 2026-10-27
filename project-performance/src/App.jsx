@@ -1,5 +1,4 @@
-import { BrowserRouter, Routes, Route } from "react-router-dom";
-
+import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import LandingPage from "./pages/LandingPage";
 import FormDailyOffice from "./pages/Office/FormDailyOffice";
 import About from "./pages/about";
@@ -7,18 +6,47 @@ import Services from "./pages/Services";
 import Contact from "./pages/Contact";
 import Login from "./pages/Login";
 import DashboardSPV from "./pages/SPV/dashboard_spv";
+import RoleRoute from "./components/RoleRoute";
 
 function App() {
   return (
     <BrowserRouter>
       <Routes>
+        {/* halaman publik */}
         <Route path="/" element={<LandingPage />} />
-        <Route path="/form-daily-office" element={<FormDailyOffice />} />
         <Route path="/about" element={<About />} />
         <Route path="/services" element={<Services />} />
-        <Route path="/Contact" element={<Contact />} />
-        <Route path="/Login" element={<Login />} />
-        <Route path="/DashboardSPV" element={<DashboardSPV />} />
+        <Route path="/contact" element={<Contact />} />
+        <Route path="/login" element={<Login />} />
+
+        {/* halaman yang harus login */}
+        <Route
+          path="/formDailyOffice"
+          element={
+            <RoleRoute allow={["admin"]}>
+              <FormDailyOffice />
+            </RoleRoute>
+          }
+        />
+        {/* <Route
+          path="/formDailyTeknisi"
+          element={
+            <RoleRoute allow={["teknisi"]}>
+              <FormDailyTeknisi />
+            </RoleRoute>
+          }
+        /> */}
+        <Route
+          path="/DashboardSPV"
+          element={
+            <RoleRoute allow={["supervisor"]}>
+              <DashboardSPV />
+            </RoleRoute>  
+          }
+        />
+
+        {/* URL yang tidak dikenal → kembali ke landing page */}
+        <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </BrowserRouter>
   );
