@@ -101,6 +101,7 @@ function FormDailyOffice() {
   const [error, setError] = useState("");
   const [sent, setSent] = useState(false);
   const [saving, setSaving] = useState(false);
+  const navigate = useNavigate();
 
   const onHeader = (e) =>
     setHeader({ ...header, [e.target.name]: e.target.value });
@@ -213,7 +214,6 @@ function FormDailyOffice() {
         progress: s.progress === "" ? null : Number(s.progress),
         other_activities: null,
         notes_other_activities: null,
-        // catatan / kendala (harian) belum disimpan (kolomnya belum ada di tabel)
       })),
     );
 
@@ -237,36 +237,49 @@ function FormDailyOffice() {
       }));
 
     setSaving(true);
-    const { error: insertError } = await supabase
-      .from("daily_report_admin")
-      .insert([...rowsPekerjaan, ...rowsKegiatan]);
-    setSaving(false);
+    try {
+      // 1. Simpan laporan daily admin
+      const { error: insertError } = await supabase
+        .from("daily_report_admin")
+        .insert([...rowsPekerjaan, ...rowsKegiatan]);
 
-    if (insertError) {
-      console.error(insertError);
-      setError("Gagal menyimpan daily: " + insertError.message);
-      return;
+      if (insertError) throw insertError;
+
+      // 2. Catat absen otomatis ke tabel attendance
+      const { error: attError } = await supabase.from("attendance").upsert(
+        {
+          no_batch: employeeNoBatch,
+          attendance_date: header.tanggal,
+          status: "Hadir",
+        },
+        { onConflict: "no_batch,attendance_date", ignoreDuplicates: true }
+      );
+
+      if (attError) throw attError;
+
+      setSent(true);
+
+      // Kosongkan form (nama & posisi tetap)
+      setHeader((h) => ({
+        ...h,
+        tanggal: "",
+        jamMasuk: "",
+        jamPulang: "",
+        catatan: "",
+      }));
+      setSpkBlocks([emptySpk()]);
+      setKegiatan([emptyKegiatan()]);
+    } catch (err) {
+      console.error(err);
+      setError("Gagal menyimpan daily: " + err.message);
+    } finally {
+      setSaving(false);
     }
-
-    setSent(true);
-
-    // Kosongkan form (nama & posisi tetap)
-    setHeader((h) => ({
-      ...h,
-      tanggal: "",
-      jamMasuk: "",
-      jamPulang: "",
-      catatan: "",
-    }));
-    setSpkBlocks([emptySpk()]);
-    setKegiatan([emptyKegiatan()]);
   };
-
-  const navigate = useNavigate();
 
   const handleLogout = async () => {
     await supabase.auth.signOut();
-    navigate("/LandingPage", { replace: true });
+    navigate("/login", { replace: true });
   };
 
   return (

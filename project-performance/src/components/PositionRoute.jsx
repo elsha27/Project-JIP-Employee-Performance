@@ -2,13 +2,18 @@ import { useEffect, useState } from "react";
 import { Navigate } from "react-router-dom";
 import { supabase } from "../lib/supabase";
 
-function RoleRoute({ allow, children }) {
+const normalizePosition = (value) =>
+  String(value ?? "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z]/g, "");
+
+function PositionRoute({ allowPositions, children }) {
   const [state, setState] = useState("loading");
-  const allowKey = allow.join(",");
 
   useEffect(() => {
     let active = true;
-    const allowed = allowKey.split(",");
+    const allowed = Array.isArray(allowPositions) ? allowPositions.map(normalizePosition) : [];
 
     const check = async () => {
       const {
@@ -20,19 +25,18 @@ function RoleRoute({ allow, children }) {
         return;
       }
 
-      const { data } = await supabase
+      const { data: employee } = await supabase
         .from("employees")
         .select("employee_position")
         .eq("user_id", session.user.id)
         .maybeSingle();
 
-      const pos = (data?.employee_position || "").trim().toLowerCase();
-      if (active) setState(allowed.includes(pos) ? "ok" : "denied");
+      const position = normalizePosition(employee?.employee_position);
+      if (active) setState(allowed.includes(position) ? "ok" : "denied");
     };
 
     check();
 
-    // kalau logout dari tab lain, langsung keluar dari halaman ini
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((event) => {
@@ -43,7 +47,7 @@ function RoleRoute({ allow, children }) {
       active = false;
       subscription.unsubscribe();
     };
-  }, [allowKey]);
+  }, [allowPositions]);
 
   if (state === "loading") return <p>Loading...</p>;
   if (state === "denied") return <Navigate to="/login" replace />;
@@ -51,4 +55,4 @@ function RoleRoute({ allow, children }) {
   return children;
 }
 
-export default RoleRoute;
+export default PositionRoute;

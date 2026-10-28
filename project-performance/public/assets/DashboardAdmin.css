@@ -23,11 +23,14 @@
 
 /* ---------- Header ---------- */
 .metis-header {
-  position: fixed; top: 0; left: 0; right: 0; height: var(--m-header-h);
-  background: var(--m-surface); border-bottom: 1px solid var(--m-border);
-  display: flex; align-items: center; z-index: 1030; padding-right: 28px;
+  position: sticky; top: 0; left: 0; right: 0; height: var(--m-header-h);
+  width: min(1280px, calc(100vw - 24px));
+  margin: 16px auto 0;
+  background: rgba(255, 255, 255, 0.9); border: 1px solid rgba(148, 163, 184, 0.15);
+  border-radius: 18px 18px 16px 16px; box-shadow: 0 10px 30px rgba(15, 23, 42, 0.08);
+  display: flex; align-items: center; z-index: 1030; padding-right: 18px;
 }
-.metis-brand { width: var(--m-sidebar-w); display: flex; align-items: center; justify-content: space-between; padding: 0 28px 0 10px; transition: width .2s; }
+.metis-brand { width: auto; display: flex; align-items: center; justify-content: space-between; padding: 0 18px 0 10px; transition: width .2s; }
 .metis-brand .logo { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 1.35rem; color: var(--m-text); text-decoration: none; }
 .metis-brand .logo-box { width: 40px; height: 40px; border-radius: 10px; background: var(--m-primary); color: #fff; display: grid; place-items: center; font-weight: 800; }
 .metis-toggle { border: 0; background: transparent; color: var(--m-text); font-size: 1.4rem; }
@@ -64,7 +67,7 @@
 .metis-nav a.has-sub .caret { margin-left: auto; }
 
 /* ---------- Main ---------- */
-.metis-main { margin-left: var(--m-sidebar-w); padding: calc(var(--m-header-h) + 55px) 20px 40px; transition: margin .2s; }
+.metis-main { width: min(1280px, calc(100vw - 24px)); margin: 0 auto; padding: 24px 0 40px; transition: margin .2s; }
 .metis-collapsed .metis-sidebar { transform: translateX(-100%); }
 .metis-collapsed .metis-main { margin-left: 0; }
 .metis-collapsed .metis-brand { width: auto; }

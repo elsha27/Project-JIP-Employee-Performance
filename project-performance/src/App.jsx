@@ -1,12 +1,13 @@
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import LandingPage from "./pages/LandingPage";
 import FormDailyOffice from "./pages/Office/FormDailyOffice";
+import FormDailyReport from "./pages/Field/FormDailyReport";
 import About from "./pages/about";
 import Services from "./pages/Services";
 import Contact from "./pages/Contact";
 import Login from "./pages/Login";
 import DashboardSPV from "./pages/SPV/dashboard_spv";
-import RoleRoute from "./components/RoleRoute";
+import PositionRoute from "./components/PositionRoute";
 
 function App() {
   return (
@@ -23,25 +24,25 @@ function App() {
         <Route
           path="/formDailyOffice"
           element={
-            <RoleRoute allow={["admin"]}>
+            <PositionRoute allowPositions={["ADMIN"]}>
               <FormDailyOffice />
-            </RoleRoute>
+            </PositionRoute>
           }
         />
-        {/* <Route
+        <Route
           path="/formDailyTeknisi"
           element={
-            <RoleRoute allow={["teknisi"]}>
-              <FormDailyTeknisi />
-            </RoleRoute>
+            <PositionRoute allowPositions={["PMCOW"]}>
+              <FormDailyReport />
+            </PositionRoute>
           }
-        /> */}
+        />
         <Route
           path="/DashboardSPV"
           element={
-            <RoleRoute allow={["supervisor"]}>
+            <PositionRoute allowPositions={["SUPERVISOR"]}>
               <DashboardSPV />
-            </RoleRoute>  
+            </PositionRoute>
           }
         />
 

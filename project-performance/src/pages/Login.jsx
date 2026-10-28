@@ -6,18 +6,27 @@ import { supabase } from "../lib/supabase";
 
 const ROUTE_BY_POSITION = {
   admin: "/formDailyOffice",
-  teknisi: "/formDailyTeknisi",
+  pmcow: "/formDailyTeknisi",
   supervisor: "/DashboardSPV",
 };
 
-// "#SCIJIP309" → scijip309@batch.example.com
-const toEmail = (noBatch) =>
-  `${noBatch.trim().toLowerCase().replace(/[^a-z0-9]/g, "")}@batch.example.com`;
+const normalizePosition = (value) =>
+  String(value ?? "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z]/g, "");
 
-function Login() {
+const resolveRouteByPosition = (position) => {
+  const normalized = normalizePosition(position);
+  if (!normalized) return null;
+
+  return ROUTE_BY_POSITION[normalized] ?? null;
+};
+
+export default function Login() {
   const navigate = useNavigate();
 
-  const [mode, setMode] = useState("login"); // "login" | "ganti"
+  const [mode, setMode] = useState("login");
   const [noBatch, setNoBatch] = useState("");
   const [password, setPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
@@ -26,7 +35,6 @@ function Login() {
   const [errorMessage, setErrorMessage] = useState("");
   const [successMessage, setSuccessMessage] = useState("");
 
-  // kalau sudah login, langsung arahkan ke halaman sesuai posisi
   useEffect(() => {
     const redirectIfLoggedIn = async () => {
       const {
@@ -34,15 +42,20 @@ function Login() {
       } = await supabase.auth.getSession();
       if (!session) return;
 
-      const { data: employee } = await supabase
+      const { data: employee, error } = await supabase
         .from("employees")
         .select("employee_position")
         .eq("user_id", session.user.id)
         .maybeSingle();
 
-      const position = (employee?.employee_position || "").trim().toLowerCase();
-      const target = ROUTE_BY_POSITION[position];
+      if (error) {
+        await supabase.auth.signOut();
+        return;
+      }
+
+      const target = resolveRouteByPosition(employee?.employee_position);
       if (target) navigate(target, { replace: true });
+      else await supabase.auth.signOut();
     };
 
     redirectIfLoggedIn();
@@ -57,6 +70,19 @@ function Login() {
     setConfirmPassword("");
   };
 
+  // Helper untuk mencari data karyawan secara aman melalui fungsi RPC Supabase (Logika Form 1)
+  const fetchEmployeeData = async (batchInput) => {
+    const cleanBatch = batchInput.trim();
+    if (!cleanBatch) return null;
+
+    const { data, error } = await supabase.rpc("get_employee_for_login", {
+      p_batch: cleanBatch,
+    });
+
+    if (error) throw error;
+    return data && data.length > 0 ? data[0] : null;
+  };
+
   const handleLogin = async (e) => {
     e.preventDefault();
     setLoading(true);
@@ -64,36 +90,46 @@ function Login() {
     setSuccessMessage("");
 
     try {
-      const { data, error } = await supabase.auth.signInWithPassword({
-        email: toEmail(noBatch),
-        password,
-      });
-      if (error) throw error;
+      // 1. Cari data karyawan melalui fungsi RPC
+      const employee = await fetchEmployeeData(noBatch);
 
-      // ambil data karyawan yang login
-      const { data: employee, error: empError } = await supabase
-        .from("employees")
-        .select("*")
-        .eq("user_id", data.user.id)
-        .maybeSingle();
-
-      if (empError || !employee) {
-        await supabase.auth.signOut();
-        throw new Error("Data karyawan tidak ditemukan");
+      if (!employee || !employee.email) {
+        throw new Error("No. Batch tidak ditemukan atau belum memiliki email terdaftar.");
       }
 
-      const position = (employee.employee_position || "").trim().toLowerCase();
-      const target = ROUTE_BY_POSITION[position];
+      // 2. Login ke Supabase Auth menggunakan email yang didapat dari database
+      const { data: authData, error: authError } = await supabase.auth.signInWithPassword({
+        email: employee.email,
+        password,
+      });
 
+      if (authError) throw authError;
+
+      const { data: authenticatedEmployee, error: employeeError } = await supabase
+        .from("employees")
+        .select("employee_position")
+        .eq("user_id", authData.user.id)
+        .maybeSingle();
+
+      if (employeeError) {
+        await supabase.auth.signOut();
+        throw employeeError;
+      }
+
+      const target = resolveRouteByPosition(authenticatedEmployee?.employee_position);
       if (!target) {
         await supabase.auth.signOut();
-        throw new Error(`Posisi tidak dikenali: ${employee.employee_position}`);
+        const message =
+          normalizePosition(authenticatedEmployee?.employee_position) === "crew"
+            ? "Akun crew hanya digunakan untuk pencatatan dan penilaian, tidak memiliki akses web."
+            : "Posisi akun tidak valid atau tidak memiliki akses web.";
+        throw new Error(message);
       }
 
       navigate(target, { replace: true });
     } catch (err) {
       console.error(err);
-      setErrorMessage("Login gagal. Periksa No. Batch dan password kamu.");
+      setErrorMessage(err.message || "Login gagal. Periksa No. Batch dan password kamu.");
     } finally {
       setLoading(false);
     }
@@ -112,44 +148,64 @@ function Login() {
       setErrorMessage("Konfirmasi password baru tidak sama.");
       return;
     }
-    if (newPassword === password) {
-      setErrorMessage("Password baru harus berbeda dari password lama.");
-      return;
-    }
 
     setLoading(true);
     try {
-      // 1. verifikasi No. Batch + password lama
-      const { error: signInError } = await supabase.auth.signInWithPassword({
-        email: toEmail(noBatch),
-        password,
-      });
-      if (signInError) {
-        setErrorMessage("No. Batch atau password lama salah.");
-        return;
+      const employee = await fetchEmployeeData(noBatch);
+      if (!employee || !employee.email) {
+        throw new Error("No. Batch tidak ditemukan atau belum memiliki email terdaftar.");
       }
 
-      // 2. ganti password
+      const { error: signInError } = await supabase.auth.signInWithPassword({
+        email: employee.email,
+        password,
+      });
+
+      if (signInError) {
+        throw new Error("No. Batch atau password lama salah.");
+      }
+
+      const {
+        data: { user },
+        error: userError,
+      } = await supabase.auth.getUser();
+      if (userError) {
+        await supabase.auth.signOut();
+        throw userError;
+      }
+      if (!user) {
+        await supabase.auth.signOut();
+        throw new Error("Sesi login tidak valid. Silakan coba kembali.");
+      }
+
+      const { data: authenticatedEmployee, error: employeeError } = await supabase
+        .from("employees")
+        .select("employee_position")
+        .eq("user_id", user.id)
+        .maybeSingle();
+
+      if (employeeError) {
+        await supabase.auth.signOut();
+        throw employeeError;
+      }
+      if (!resolveRouteByPosition(authenticatedEmployee?.employee_position)) {
+        await supabase.auth.signOut();
+        throw new Error("Akun crew tidak memiliki akses web.");
+      }
+
       const { error: updateError } = await supabase.auth.updateUser({
         password: newPassword,
       });
 
-      // 3. keluar dulu supaya user login ulang dengan password baru
       await supabase.auth.signOut();
 
-      if (updateError) {
-        console.error(updateError);
-        setErrorMessage("Gagal mengganti password. Coba lagi.");
-        return;
-      }
+      if (updateError) throw updateError;
 
       switchMode("login");
-      setSuccessMessage(
-        "Password berhasil diganti. Silakan login dengan password baru.",
-      );
+      setSuccessMessage("Password berhasil diganti. Silakan login kembali.");
     } catch (err) {
       console.error(err);
-      setErrorMessage("Terjadi kesalahan. Coba lagi.");
+      setErrorMessage(err.message || "Terjadi kesalahan saat mengganti password.");
     } finally {
       setLoading(false);
     }
@@ -160,16 +216,15 @@ function Login() {
   return (
     <div className="login-page">
       <Header />
-
       <main className="main">
         <section id="hero" className="hero section">
           <div className="container" data-aos="fade-up" data-aos-delay="100">
-            <div className="row align-items-center">
+            <div className="row align-items-center justify-content-center">
               <div className="col-lg-6 d-flex justify-content-center">
-                <div className="hero-visual">
+                <div className="hero-visual w-100">
                   <div className="login-card">
                     <div className="login-wrapper">
-                      <div className="login-header text-center">
+                      <div className="login-header text-center mb-4">
                         <h2>{isLogin ? "LOGIN" : "GANTI PASSWORD"}</h2>
                       </div>
 
@@ -180,11 +235,12 @@ function Login() {
                         >
                           <div className="row gy-4">
                             <div className="col-12">
+                              <label className="form-label">No. Batch</label>
                               <input
                                 type="text"
                                 name="no_batch"
                                 className="form-control"
-                                placeholder="No. Batch"
+                                placeholder="Contoh: SCIJIP325 atau #SCIJIP325"
                                 value={noBatch}
                                 onChange={(e) => setNoBatch(e.target.value)}
                                 required
@@ -192,11 +248,14 @@ function Login() {
                             </div>
 
                             <div className="col-12">
+                              <label className="form-label">
+                                {isLogin ? "Password" : "Password Lama"}
+                              </label>
                               <input
                                 type="password"
                                 name="password"
                                 className="form-control"
-                                placeholder={isLogin ? "Password" : "Password lama"}
+                                placeholder="Masukkan password"
                                 value={password}
                                 onChange={(e) => setPassword(e.target.value)}
                                 autoComplete="current-password"
@@ -207,30 +266,28 @@ function Login() {
                             {!isLogin && (
                               <>
                                 <div className="col-12">
+                                  <label className="form-label">Password Baru</label>
                                   <input
                                     type="password"
                                     name="new_password"
                                     className="form-control"
-                                    placeholder="Password baru"
+                                    placeholder="Minimal 6 karakter"
                                     value={newPassword}
-                                    onChange={(e) =>
-                                      setNewPassword(e.target.value)
-                                    }
+                                    onChange={(e) => setNewPassword(e.target.value)}
                                     autoComplete="new-password"
                                     minLength={6}
                                     required
                                   />
                                 </div>
                                 <div className="col-12">
+                                  <label className="form-label">Konfirmasi Password Baru</label>
                                   <input
                                     type="password"
                                     name="confirm_password"
                                     className="form-control"
-                                    placeholder="Konfirmasi password baru"
+                                    placeholder="Ulangi password baru"
                                     value={confirmPassword}
-                                    onChange={(e) =>
-                                      setConfirmPassword(e.target.value)
-                                    }
+                                    onChange={(e) => setConfirmPassword(e.target.value)}
                                     autoComplete="new-password"
                                     minLength={6}
                                     required
@@ -241,51 +298,52 @@ function Login() {
 
                             {errorMessage && (
                               <div className="col-12">
-                                <p role="alert" className="text-danger">
+                                <div className="alert alert-danger py-2 mb-0" role="alert">
                                   {errorMessage}
-                                </p>
+                                </div>
                               </div>
                             )}
 
                             {successMessage && (
                               <div className="col-12">
-                                <p role="status" className="text-success">
+                                <div className="alert alert-success py-2 mb-0" role="status">
                                   {successMessage}
-                                </p>
+                                </div>
                               </div>
                             )}
 
-                            <div className="col-12 text-center">
+                            <div className="col-12 text-center mt-3">
                               <button
                                 type="submit"
-                                className="btn-book"
+                                className="btn-book w-100 py-2"
                                 disabled={loading}
                               >
                                 {loading
-                                  ? "Loading..."
+                                  ? "Memproses..."
                                   : isLogin
                                     ? "LOGIN"
                                     : "SIMPAN PASSWORD"}
                               </button>
                             </div>
 
-                            <div className="col-12 text-center">
+                            <div className="col-12 text-center mt-2">
                               <button
                                 type="button"
-                                className="btn btn-link p-0"
+                                className="btn btn-link p-0 text-decoration-none"
                                 onClick={() =>
                                   switchMode(isLogin ? "ganti" : "login")
                                 }
                               >
                                 {isLogin
-                                  ? "Ubah password"
-                                  : "Kembali ke login"}
+                                  ? "Ubah password akun?"
+                                  : "Kembali ke halaman login"}
                               </button>
                             </div>
                           </div>
                         </form>
                       </div>
 
+                      {/* Animasi latar belakang dari Form 2 */}
                       <div className="background-elements">
                         <div className="element element-1"></div>
                         <div className="element element-2"></div>
@@ -299,10 +357,7 @@ function Login() {
           </div>
         </section>
       </main>
-
       <Footer />
     </div>
   );
 }
-
-export default Login;
