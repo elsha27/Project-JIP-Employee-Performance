@@ -1,145 +1,177 @@
+import { NavLink } from "react-router-dom";
+const contacts = [
+  {
+    icon: "bi-geo-alt",
+    text: "Jl. Contoh Raya No. 123, Jakarta Selatan 12345",
+  },
+  { icon: "bi-telephone", text: "+62 21 1234 5678" },
+  { icon: "bi-envelope", text: "info@sucofindo.example" },
+];
+
+const navColumns = [
+  {
+    title: "Perusahaan",
+    links: ["Tentang Kami", "Visi & Misi", "Karier", "Berita", "Penghargaan"],
+  },
+  {
+    title: "Layanan",
+    links: [
+      "Inspeksi",
+      "Pengujian Laboratorium",
+      "Sertifikasi",
+      "Survei & Verifikasi",
+      "Konsultasi",
+    ],
+  },
+  {
+    title: "Sumber Daya",
+    links: ["Publikasi", "Panduan Layanan", "Unduhan", "FAQ", "Pusat Bantuan"],
+  },
+  {
+    title: "Hubungi",
+    links: [
+      "Ajukan Permintaan",
+      "Jadwalkan Konsultasi",
+      "Kantor Cabang",
+      "Kemitraan",
+      "Pengaduan",
+    ],
+  },
+];
+
+const socials = [
+  { icon: "bi-facebook", label: "Facebook" },
+  { icon: "bi-instagram", label: "Instagram" },
+  { icon: "bi-linkedin", label: "LinkedIn" },
+  { icon: "bi-youtube", label: "YouTube" },
+];
 
 function Footer() {
-  return (
-      <footer id="footer" className="footer-16 footer position-relative">
-        <div className="container">
-          <div className="footer-main" data-aos="fade-up" data-aos-delay="100">
-            <div className="row align-items-start">
-              <div className="col-lg-5">
-                <div className="brand-section">
-                  <a
-                    href="index.html"
-                    className="logo d-flex align-items-center mb-4"
-                  >
-                    <span className="sitename">Clinic</span>
-                  </a>
-                  <p className="brand-description">
-                    Crafting exceptional digital experiences through thoughtful
-                    design and innovative solutions that elevate your brand
-                    presence.
-                  </p>
+  const handleSubscribe = (e) => {
+    e.preventDefault();
+    // TODO: hubungkan ke API newsletter
+  };
 
-                  <div className="contact-info mt-5">
-                    <div className="contact-item">
-                      <i className="bi bi-geo-alt"></i>
-                      <span>
-                        123 Creative Boulevard, Design District, NY 10012
+  return (
+    <footer id="footer" className="footer-16 footer position-relative">
+      <div className="footer-glow" aria-hidden="true"></div>
+
+      <div className="container">
+        <div className="footer-main" data-aos="fade-up" data-aos-delay="100">
+          <div className="row align-items-start gy-5">
+            {/* Brand */}
+            <div className="col-lg-5">
+              <div className="brand-section">
+                <a href="index.html" className="logo d-flex align-items-center mb-3">
+                  <span className="sitename">Sucofindo</span>
+                </a>
+                <p className="brand-description">
+                  Mitra terpercaya untuk layanan inspeksi, pengujian, dan
+                  sertifikasi dengan standar mutu tinggi yang membantu bisnis
+                  Anda tumbuh dengan percaya diri.
+                </p>
+
+                <ul className="contact-info list-unstyled mt-4">
+                  {contacts.map((c) => (
+                    <li className="contact-item" key={c.icon}>
+                      <span className="contact-icon">
+                        <i className={`bi ${c.icon}`}></i>
                       </span>
+                      <span>{c.text}</span>
+                    </li>
+                  ))}
+                </ul>
+
+                <div className="social-links">
+                  {socials.map((s) => (
+                    <a href="#!" key={s.label} aria-label={s.label}>
+                      <i className={`bi ${s.icon}`}></i>
+                    </a>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {/* Navigation */}
+            <div className="col-lg-7">
+              <div className="footer-nav-wrapper">
+                <div className="row gy-4">
+                  {navColumns.map((col) => (
+                    <div className="col-6 col-lg-3" key={col.title}>
+                      <div className="nav-column">
+                        <h6>{col.title}</h6>
+                        <nav className="footer-nav">
+                          {col.links.map((link) => (
+                            <a href="#!" key={link}>
+                              {link}
+                            </a>
+                          ))}
+                        </nav>
+                      </div>
                     </div>
-                    <div className="contact-item">
-                      <i className="bi bi-telephone"></i>
-                      <span>+1 (555) 987-6543</span>
-                    </div>
-                    <div className="contact-item">
-                      <i className="bi bi-envelope"></i>
-                      <span>hello@designstudio.com</span>
-                    </div>
+                  ))}
+                </div>
+
+                <form className="newsletter" onSubmit={handleSubscribe}>
+                  <div className="newsletter-text">
+                    <h6>Dapatkan kabar terbaru</h6>
+                    <p>Info layanan dan regulasi terkini, langsung ke email Anda.</p>
                   </div>
+                  <div className="newsletter-input">
+                    <input
+                      type="email"
+                      placeholder="Alamat email Anda"
+                      aria-label="Alamat email"
+                      required
+                    />
+                    <button type="submit">
+                      Berlangganan <i className="bi bi-arrow-right"></i>
+                    </button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div className="footer-bottom">
+        <div className="container">
+          <div className="bottom-content" data-aos="fade-up" data-aos-delay="300">
+            <div className="row align-items-center gy-3">
+              <div className="col-lg-5">
+                <div className="copyright">
+                  <p>
+                    © {new Date().getFullYear()}{" "}
+                    <span className="sitename">Sucofindo</span>. All rights
+                    reserved.
+                  </p>
                 </div>
               </div>
 
               <div className="col-lg-7">
-                <div className="footer-nav-wrapper">
-                  <div className="row">
-                    <div className="col-6 col-lg-3">
-                      <div className="nav-column">
-                        <h6>Studio</h6>
-                        <nav className="footer-nav">
-                          <a href="#!">Our Story</a>
-                          <a href="#!">Design Process</a>
-                          <a href="#!">Portfolio</a>
-                          <a href="#!">Case Studies</a>
-                          <a href="#!">Awards</a>
-                        </nav>
-                      </div>
-                    </div>
-
-                    <div className="col-6 col-lg-3">
-                      <div className="nav-column">
-                        <h6>Services</h6>
-                        <nav className="footer-nav">
-                          <a href="#!">Brand Identity</a>
-                          <a href="#!">Web Design</a>
-                          <a href="#!">Mobile Apps</a>
-                          <a href="#!">Digital Strategy</a>
-                          <a href="#!">Consultation</a>
-                        </nav>
-                      </div>
-                    </div>
-
-                    <div className="col-6 col-lg-3">
-                      <div className="nav-column">
-                        <h6>Resources</h6>
-                        <nav className="footer-nav">
-                          <a href="#!">Design Blog</a>
-                          <a href="#!">Style Guide</a>
-                          <a href="#!">Free Assets</a>
-                          <a href="#!">Tutorials</a>
-                          <a href="#!">Inspiration</a>
-                        </nav>
-                      </div>
-                    </div>
-
-                    <div className="col-6 col-lg-3">
-                      <div className="nav-column">
-                        <h6>Connect</h6>
-                        <nav className="footer-nav">
-                          <a href="#!">Start Project</a>
-                          <a href="#!">Schedule Call</a>
-                          <a href="#!">Join Newsletter</a>
-                          <a href="#!">Follow Updates</a>
-                          <a href="#!">Partnership</a>
-                        </nav>
-                      </div>
-                    </div>
+                <div className="legal-links">
+                  <a href="#!">Kebijakan Privasi</a>
+                  <a href="#!">Syarat & Ketentuan</a>
+                  <a href="#!">Kebijakan Cookie</a>
+                  <div className="credits">
+                    {/* All the links in the footer should remain intact. */}
+                    {/* You can delete the links only if you've purchased the pro version. */}
+                    {/* Licensing information: https://bootstrapmade.com/license/ */}
+                    {/* Purchase the pro version with working PHP/AJAX contact form: [buy-url] */}
+                    Designed by <a href="https://bootstrapmade.com/">BootstrapMade</a>.
+                    Distributed by{" "}
+                    <a href="https://themewagon.com" target="_blank" rel="noreferrer">
+                      ThemeWagon
+                    </a>
                   </div>
                 </div>
               </div>
             </div>
           </div>
         </div>
-
-        <div className="footer-bottom">
-          <div className="container">
-            <div
-              className="bottom-content"
-              data-aos="fade-up"
-              data-aos-delay="300"
-            >
-              <div className="row align-items-center">
-                <div className="col-lg-6">
-                  <div className="copyright">
-                    <p>
-                      © <span className="sitename">Clinic</span>. All rights
-                      reserved.
-                    </p>
-                  </div>
-                </div>
-
-                <div className="col-lg-6">
-                  <div className="legal-links">
-                    <a href="#!">Privacy Policy</a>
-                    <a href="#!">Terms of Service</a>
-                    <a href="#!">Cookie Policy</a>
-                    <div className="credits">
-                      {/* All the links in the footer should remain intact. */}
-                      {/* You can delete the links only if you've purchased the pro version. */}
-                      {/* Licensing information: https://bootstrapmade.com/license/ */}
-                      {/* Purchase the pro version with working PHP/AJAX contact form: [buy-url] */}
-                      Designed by{" "}
-                      <a href="https://bootstrapmade.com/">BootstrapMade</a>.
-                      Distributed by{" "}
-                      <a href="https://themewagon.com" target="_blank">
-                        ThemeWagon
-                      </a>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </footer>
+      </div>
+    </footer>
   );
 }
 

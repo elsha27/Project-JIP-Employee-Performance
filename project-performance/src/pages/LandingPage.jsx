@@ -9,19 +9,35 @@ function LandingPage() {
       <main className="main">
         {/* Hero Section */}
         <section id="hero" className="hero section">
-          <div className="container" data-aos="fade-up" data-aos-delay="100">
+          <div
+            className="container"
+            data-aos="fade-up"
+            data-aos-delay="100"
+          >
             <div className="row align-items-center">
+              {/* Hero Content */}
               <div className="col-lg-6">
-                <div className="hero-content">
+                <div
+                  className="hero-content"
+                  style={{ paddingTop: "40px" }}
+                >
+
                   <div
-                    className="trust-badges mb-5"
+                    className="trust-badges mb-4"
                     data-aos="fade-right"
                     data-aos-delay="200"
-                  ></div>
+                    style={{ marginTop: "30px" }}
+                  >
+                    <span className="badge bg-light text-primary">
+                      <i className="bi bi-shield-check me-2"></i>
+                      Joint Inspection Program (JIP) Duri
+                    </span>
+                  </div>
 
                   <h1 data-aos="fade-right" data-aos-delay="300">
-                    Ensuring <span className="highlight">Quality</span>{" "}
-                    Protecting Trust
+                    Ensuring{" "}
+                    <span className="highlight">Asset Integrity</span>{" "}
+                    Through Reliable Inspection
                   </h1>
 
                   <p
@@ -29,11 +45,14 @@ function LandingPage() {
                     data-aos="fade-right"
                     data-aos-delay="400"
                   >
-                    Lorem ipsum dolor sit amet, consectetur adipiscing elit. Sed
-                    do eiusmod tempor incididunt ut labore et dolore magna
-                    aliqua. Ut enim ad minim veniam, quis nostrud exercitation.
+                    PT Sucofindo melalui Joint Inspection Program (JIP)
+                    Duri mendukung keselamatan dan keandalan industri
+                    minyak dan gas bumi melalui inspeksi teknis,
+                    pengelolaan data aset, serta pemantauan kinerja
+                    pekerja lapangan dan admin secara terintegrasi.
                   </p>
 
+                  {/* Service Highlights */}
                   <div
                     className="hero-stats mb-4"
                     data-aos="fade-right"
@@ -41,54 +60,41 @@ function LandingPage() {
                   >
                     <div className="stat-item">
                       <h3>
-                        <span
-                          data-purecounter-start="0"
-                          data-purecounter-end="15"
-                          data-purecounter-duration="2"
-                          className="purecounter"
-                        ></span>
-                        +
+                        <i className="bi bi-search"></i>
                       </h3>
-                      <p>Years Experience</p>
+                      <p>Inspeksi Teknis</p>
                     </div>
+
                     <div className="stat-item">
                       <h3>
-                        <span
-                          data-purecounter-start="0"
-                          data-purecounter-end="5000"
-                          data-purecounter-duration="2"
-                          className="purecounter"
-                        ></span>
-                        +
+                        <i className="bi bi-gear-wide-connected"></i>
                       </h3>
-                      <p>Patients Treated</p>
+                      <p>Integritas Aset</p>
                     </div>
+
                     <div className="stat-item">
                       <h3>
-                        <span
-                          data-purecounter-start="0"
-                          data-purecounter-end="50"
-                          data-purecounter-duration="2"
-                          className="purecounter"
-                        ></span>
-                        +
+                        <i className="bi bi-graph-up-arrow"></i>
                       </h3>
-                      <p>Medical Experts</p>
+                      <p>Monitoring Kinerja</p>
                     </div>
                   </div>
 
+                  {/* Daily Report Button */}
                   <div
                     className="hero-actions"
                     data-aos="fade-right"
                     data-aos-delay="600"
                   >
                     <a href="/login" className="btn btn-primary">
+                      <i className="bi bi-box-arrow-in-right me-2"></i>
                       Daily Report
                     </a>
                   </div>
                 </div>
               </div>
 
+              {/* Hero Image */}
               <div className="col-lg-6">
                 <div
                   className="hero-visual"
@@ -97,29 +103,40 @@ function LandingPage() {
                 >
                   <div className="main-image">
                     <img
-                      src="assets/img/landingPage/foto_inspeksi.jpg"
-                      alt="Foto Inspeksi"
+                      src="/assets/img/landingPage/foto_inspeksi.jpg"
+                      alt="Kegiatan inspeksi teknis JIP Duri PT Sucofindo"
                       className="img-fluid"
                     />
 
+                    {/* Floating Card */}
                     <div className="floating-card">
                       <div className="card-content">
                         <div className="icon">
-                          <i className="bi bi-heart-pulse"></i>
+                          <i className="bi bi-shield-check"></i>
                         </div>
+
                         <div className="card-text">
-                          <h4>24/7 Emergency Care</h4>
-                          <p>Always here when you need us most</p>
+                          <h4>Safety & Quality</h4>
+                          <p>
+                            Mendukung keselamatan kerja dan keandalan
+                            aset industri migas.
+                          </p>
                         </div>
                       </div>
                     </div>
+
+                    {/* JIP Badge */}
                     <div className="experience-badge">
                       <div className="badge-content">
-                        <span className="years">25+</span>
-                        <span className="text">Years of Trusted Care</span>
+                        <span className="years">JIP</span>
+                        <span className="text">
+                          Joint Inspection Program
+                        </span>
                       </div>
                     </div>
                   </div>
+
+                  {/* Background Elements */}
                   <div className="background-elements">
                     <div className="element element-1"></div>
                     <div className="element element-2"></div>
@@ -140,6 +157,7 @@ function LandingPage() {
         href="#!"
         id="scroll-top"
         className="scroll-top d-flex align-items-center justify-content-center"
+        aria-label="Kembali ke atas"
       >
         <i className="bi bi-arrow-up-short"></i>
       </a>

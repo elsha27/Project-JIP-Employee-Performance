@@ -1,176 +1,206 @@
-import { Link } from "react-router-dom";
+import { useRef, useState } from "react";
+import emailjs from "@emailjs/browser";
 import Header from "../components/header";
 import Footer from "../components/footer";
 
+const EMAILJS_SERVICE_ID = "YOUR_SERVICE_ID";
+const EMAILJS_TEMPLATE_ID = "YOUR_TEMPLATE_ID";
+const EMAILJS_PUBLIC_KEY = "YOUR_PUBLIC_KEY";
+
+const CONTACT_EMAIL = "cikal23ti@mahasiswa.pcr.ac.id";
+
 function Contact() {
+  const formRef = useRef(null);
+  const [sending, setSending] = useState(false);
+  const [status, setStatus] = useState("");
+
+  const handleSubmit = async (event) => {
+    event.preventDefault();
+
+    if (sending) return;
+
+    if (
+      EMAILJS_SERVICE_ID === "YOUR_SERVICE_ID" ||
+      EMAILJS_TEMPLATE_ID === "YOUR_TEMPLATE_ID" ||
+      EMAILJS_PUBLIC_KEY === "YOUR_PUBLIC_KEY"
+    ) {
+      setStatus("Konfigurasi EmailJS belum diisi.");
+      return;
+    }
+
+    setSending(true);
+    setStatus("");
+
+    try {
+      await emailjs.sendForm(
+        EMAILJS_SERVICE_ID,
+        EMAILJS_TEMPLATE_ID,
+        formRef.current,
+        { publicKey: EMAILJS_PUBLIC_KEY }
+      );
+
+      setStatus("Pesan berhasil dikirim. Terima kasih!");
+      formRef.current.reset();
+    } catch (error) {
+      console.error("Gagal mengirim pesan:", error);
+      setStatus("Pesan gagal dikirim. Silakan coba kembali.");
+    } finally {
+      setSending(false);
+    }
+  };
+
   return (
     <div className="contact-page">
       <Header />
 
-      <main className="main">
-        {/* Page Title */}
-        <div className="page-title">
-          <div className="heading">
-            <div className="container">
-              <div className="row d-flex justify-content-center text-center">
-                <div className="col-lg-8">
-                  <h1 className="heading-title">Contact</h1>
-
-                  <p className="mb-0">
-                    Odio et unde deleniti. Deserunt numquam exercitationem.
-                    Officiis quo odio sint voluptas consequatur ut a odio
-                    voluptatem. Sit dolorum debitis veritatis natus dolores.
-                    Quasi ratione sint. Sit quaerat ipsum dolorem.
-                  </p>
-                </div>
-              </div>
-            </div>
+      <main className="contact-main">
+        <section className="contact-hero">
+          <div className="container contact-hero-content">
+            <h1>Hubungi Kami</h1>
+            <p>
+              Punya pertanyaan mengenai sistem Employee Performance
+              Monitoring? Silakan kirim pesan melalui formulir berikut.
+            </p>
           </div>
+        </section>
 
-          <nav className="breadcrumbs">
-            <div className="container">
-              <ol>
-                <li>
-                  <Link to="/">Home</Link>
-                </li>
-
-                <li className="current">Contact</li>
-              </ol>
-            </div>
-          </nav>
-        </div>
-
-        {/* Contact Section */}
-        <section id="contact" className="contact section">
-          <div className="container" data-aos="fade-up" data-aos-delay="100">
-            <div className="row g-5">
-              <div className="col-lg-5">
-                <div className="contact-info-wrapper">
-                  <div
-                    className="contact-info-item"
-                    data-aos="fade-up"
-                    data-aos-delay="100"
-                  >
-                    <div className="info-icon">
-                      <i className="bi bi-geo-alt"></i>
-                    </div>
-
-                    <div className="info-content">
-                      <h3>Our Address</h3>
-                      <p>1842 Maple Avenue, Portland, Oregon 97204</p>
-                    </div>
+        <section className="contact-content-section">
+          <div className="container">
+            <div className="row g-4">
+              <div className="col-lg-4">
+                <div className="contact-info-column">
+                  <div className="contact-info-card">
+                    <i className="bi bi-geo-alt" />
+                    <h3>Lokasi</h3>
+                    <p>PT Sucofindo JIP Duri</p>
+                    <p>Gg. Ilham, Duri, Riau</p>
+                    <a
+                      href="https://maps.app.goo.gl/8fMgdKrsuqq7sZfd6"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      Lihat lokasi
+                    </a>
                   </div>
 
-                  <div
-                    className="contact-info-item"
-                    data-aos="fade-up"
-                    data-aos-delay="200"
-                  >
-                    <div className="info-icon">
-                      <i className="bi bi-envelope"></i>
-                    </div>
-
-                    <div className="info-content">
-                      <h3>Email Address</h3>
-                      <p>info@example.com</p>
-                      <p>contact@example.com</p>
-                    </div>
+                  <div className="contact-info-card">
+                    <i className="bi bi-envelope" />
+                    <h3>Email</h3>
+                    <p>{CONTACT_EMAIL}</p>
+                    <a href={`mailto:${CONTACT_EMAIL}`}>
+                      Kirim email
+                    </a>
                   </div>
 
-                  <div
-                    className="contact-info-item"
-                    data-aos="fade-up"
-                    data-aos-delay="300"
-                  >
-                    <div className="info-icon">
-                      <i className="bi bi-headset"></i>
-                    </div>
-
-                    <div className="info-content">
-                      <h3>Hours of Operation</h3>
-                      <p>Sunday-Fri: 9 AM - 6 PM</p>
-                      <p>Saturday: 9 AM - 4 PM</p>
-                    </div>
+                  <div className="contact-info-card">
+                    <i className="bi bi-clock" />
+                    <h3>Jam Operasional</h3>
+                    <p>Senin – Jumat</p>
+                    <p>Mengikuti ketentuan operasional kantor.</p>
                   </div>
                 </div>
               </div>
 
-              <div className="col-lg-7">
-                <div
-                  className="contact-form-card"
-                  data-aos="fade-up"
-                  data-aos-delay="200"
-                >
-                  <h2>Send us a Message</h2>
-
-                  <p className="mb-4">
-                    Have questions or want to learn more? Reach out to us and
-                    our team will get back to you shortly.
+              <div className="col-lg-8">
+                <div className="contact-form-card">
+                  <h2>Kirim Pesan</h2>
+                  <p>
+                    Isi formulir berikut untuk menyampaikan pertanyaan
+                    atau permintaan informasi.
                   </p>
 
                   <form
-                    action="forms/contact.php"
-                    method="post"
-                    className="php-email-form"
+                    ref={formRef}
+                    onSubmit={handleSubmit}
+                    className="contact-modern-form"
                   >
-                    <div className="row g-4">
+                    <input
+                      type="hidden"
+                      name="to_email"
+                      value={CONTACT_EMAIL}
+                    />
+
+                    <div className="row g-3">
                       <div className="col-md-6">
+                        <label htmlFor="contact-name">
+                          Nama Lengkap
+                        </label>
                         <input
-                          type="text"
+                          id="contact-name"
                           className="form-control"
-                          name="name"
-                          id="name"
-                          placeholder="Your Name"
+                          type="text"
+                          name="from_name"
+                          placeholder="Masukkan nama"
+                          maxLength={100}
                           required
+                          disabled={sending}
                         />
                       </div>
 
                       <div className="col-md-6">
+                        <label htmlFor="contact-email">
+                          Alamat Email
+                        </label>
                         <input
+                          id="contact-email"
+                          className="form-control"
                           type="email"
-                          className="form-control"
-                          name="email"
-                          id="email"
-                          placeholder="Your Email"
+                          name="from_email"
+                          placeholder="nama@email.com"
+                          maxLength={254}
                           required
+                          disabled={sending}
                         />
                       </div>
 
                       <div className="col-12">
+                        <label htmlFor="contact-subject">
+                          Subjek
+                        </label>
                         <input
-                          type="text"
+                          id="contact-subject"
                           className="form-control"
+                          type="text"
                           name="subject"
-                          id="subject"
-                          placeholder="Subject"
+                          placeholder="Subjek pesan"
+                          maxLength={150}
                           required
+                          disabled={sending}
                         />
                       </div>
 
                       <div className="col-12">
+                        <label htmlFor="contact-message">
+                          Isi Pesan
+                        </label>
                         <textarea
+                          id="contact-message"
                           className="form-control"
                           name="message"
-                          id="message"
-                          placeholder="Your Message"
-                          rows="6"
+                          rows={5}
+                          maxLength={5000}
+                          placeholder="Tuliskan pesan kamu..."
                           required
-                        ></textarea>
+                          disabled={sending}
+                        />
                       </div>
 
-                      <div className="col-12">
-                        <div className="loading">Loading</div>
-
-                        <div className="error-message"></div>
-
-                        <div className="sent-message">
-                          Your message has been sent. Thank you!
+                      {status && (
+                        <div className="col-12" role="status">
+                          <p>{status}</p>
                         </div>
-                      </div>
+                      )}
 
                       <div className="col-12">
-                        <button type="submit" className="btn btn-submit">
-                          Send Message
+                        <button
+                          type="submit"
+                          className="contact-submit-btn"
+                          disabled={sending}
+                        >
+                          {sending ? "Mengirim..." : "Kirim Pesan"}
+                          {!sending && (
+                            <i className="bi bi-arrow-right ms-2" />
+                          )}
                         </button>
                       </div>
                     </div>
@@ -179,40 +209,39 @@ function Contact() {
               </div>
             </div>
           </div>
+        </section>
 
-          <div
-            className="container-fluid map-container"
-            data-aos="fade-up"
-            data-aos-delay="200"
-          >
-            <div className="map-overlay"></div>
+        <section className="contact-map-section">
+          <div className="container">
+            <h2>Lokasi Operasional</h2>
+            <p>PT Sucofindo JIP Duri — Gg. Ilham, Duri, Riau</p>
 
-            <iframe
-              src="https://www.google.com/maps/embed?pb=!1m14!1m8!1m3!1d48389.78314118045!2d-74.006138!3d40.710059!3m2!1i1024!2i768!4f13.1!3m3!1m2!1s0x89c25a22a3bda30d%3A0xb89d1fe6bc499443!2sDowntown%20Conference%20Center!5e0!3m2!1sen!2sus!4v1676961268712!5m2!1sen!2sus"
-              width="100%"
-              height="500"
-              style={{ border: 0 }}
-              allowFullScreen
-              loading="lazy"
-              referrerPolicy="no-referrer-when-downgrade"
-              title="Location Map"
-            ></iframe>
+            <div className="contact-map-frame">
+              <iframe
+                src="https://maps.google.com/maps?q=PT%20Sucofindo%20Duri&output=embed"
+                title="Peta lokasi PT Sucofindo Duri"
+                width="100%"
+                height="350"
+                style={{ border: 0 }}
+                loading="lazy"
+                allowFullScreen
+                referrerPolicy="no-referrer-when-downgrade"
+              />
+            </div>
           </div>
         </section>
       </main>
 
-      {/* Footer */}
       <Footer />
 
-      {/* Scroll Top */}
       <a
-        href="#!"
+        href="#top"
         id="scroll-top"
         className="scroll-top d-flex align-items-center justify-content-center"
+        aria-label="Kembali ke atas"
       >
-        <i className="bi bi-arrow-up-short"></i>
+        <i className="bi bi-arrow-up-short" />
       </a>
-
     </div>
   );
 }

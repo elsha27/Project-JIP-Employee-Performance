@@ -1,3 +1,4 @@
+import React from "react";
 import Header from "../components/header";
 import Footer from "../components/footer";
 
@@ -13,13 +14,10 @@ function About() {
             <div className="container">
               <div className="row d-flex justify-content-center text-center">
                 <div className="col-lg-8">
-                  <h1 className="heading-title">About</h1>
+                  <h1 className="heading-title">Tentang Proyek JIP Duri & Minas</h1>
 
                   <p className="mb-0">
-                    Odio et unde deleniti. Deserunt numquam exercitationem.
-                    Officiis quo odio sint voluptas consequatur ut a odio
-                    voluptatem. Sit dolorum debitis veritatis natus dolores.
-                    Quasi ratione sint. Sit quaerat ipsum dolorem.
+                    Proyek Joint Inspection Program (JIP) Duri & Minas merupakan bagian dari komitmen PT Sucofindo dalam mendukung keandalan operasional, integritas aset, serta keselamatan kerja di industri Upstream Minyak dan Gas Bumi (Migas) Indonesia.
                   </p>
                 </div>
               </div>
@@ -30,7 +28,7 @@ function About() {
             <div className="container">
               <ol>
                 <li>
-                  <a href="index.html">Home</a>
+                  <a href="/">Home</a>
                 </li>
                 <li className="current">About</li>
               </ol>
@@ -48,21 +46,14 @@ function About() {
                 data-aos-delay="100"
               >
                 <div className="about-content">
-                  <h2>Compassionate Care for Every Family</h2>
+                  <h2>Penjaminan Mutu & Integritas Aset Sektor Migas</h2>
 
                   <p className="lead">
-                    For over two decades, we have been dedicated to providing
-                    exceptional healthcare services to our community. Our
-                    commitment goes beyond medical treatment—we believe in
-                    building lasting relationships with our patients and their
-                    families.
+                    PT Sucofindo adalah salah satu Badan Usaha Milik Negara (BUMN) tertua di Indonesia yang berfokus pada industri TIC (Testing, Inspection, Certification) untuk penjaminan mutu, keselamatan, dan kelaikan operasional.
                   </p>
 
                   <p>
-                    Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed
-                    do eiusmod tempor incididunt ut labore et dolore magna
-                    aliqua. Ut enim ad minim veniam, quis nostrud exercitation
-                    ullamco laboris nisi ut aliquip ex ea commodo consequat.
+                    Dalam Proyek JIP Duri & Minas, operasional difokuskan secara spesifik pada inspeksi teknik, Non-Destructive Testing (NDT), kalibrasi instrumen, manajemen data berbasis Field Engineering, dan pembaruan cetak biru (as-built drawing) guna menjaga keandalan fasilitas produksi migas secara berkelanjutan.
                   </p>
 
                   <div className="stats-grid">
@@ -70,39 +61,39 @@ function About() {
                       <span
                         className="stat-number"
                         data-purecounter-start="0"
-                        data-purecounter-end="15000"
+                        data-purecounter-end="100"
                         data-purecounter-duration="2"
                       >
-                        15000
+                        100%
                       </span>
 
-                      <span className="stat-label">Patients Treated</span>
+                      <span className="stat-label">Standar K3 & Regulasi</span>
                     </div>
 
                     <div className="stat-item">
                       <span
                         className="stat-number"
                         data-purecounter-start="0"
-                        data-purecounter-end="25"
+                        data-purecounter-end="1956"
                         data-purecounter-duration="2"
                       >
-                        25
+                        1956
                       </span>
 
-                      <span className="stat-label">Years Experience</span>
+                      <span className="stat-label">Tahun Berdiri BUMN</span>
                     </div>
 
                     <div className="stat-item">
                       <span
                         className="stat-number"
                         data-purecounter-start="0"
-                        data-purecounter-end="50"
+                        data-purecounter-end="4"
                         data-purecounter-duration="2"
                       >
-                        50
+                        4+
                       </span>
 
-                      <span className="stat-label">Medical Specialists</span>
+                      <span className="stat-label">Fokus Layanan Utama</span>
                     </div>
                   </div>
                 </div>
@@ -114,27 +105,31 @@ function About() {
                 data-aos-delay="200"
               >
                 <div className="image-wrapper">
+                  {/* Gambar Utama: Kilang & Fasilitas Migas */}
                   <img
-                    src="assets/img/health/facilities-6.webp"
+                    src="https://cdn0-production-images-kly.akamaized.net/1tPJ51KRc6DYM7RUqMLE0RQ_ZRA=/1280x720/smart/filters:quality(75):strip_icc():format(webp)/kly-media-production/medias/4522180/original/090765800_1690894473-dc38b149-832e-499f-bc1f-4520d4b6fe14.jpeg?q=80&w=800&auto=format&fit=crop"
                     className="img-fluid main-image"
-                    alt="Healthcare facility"
+                    alt="Fasilitas Inspeksi Migas PT Sucofindo"
                   />
 
+                  {/* Gambar Melayang: Inspeksi Teknik Lapangan */}
                   <div
                     className="floating-image"
                     data-aos="zoom-in"
                     data-aos-delay="400"
                   >
                     <img
-                      src="assets/img/health/staff-8.webp"
+                      src="https://st-wp.cerehub.id/jadibumn.id/2026/09/0efcafa0-40.png"
                       className="img-fluid"
-                      alt="Medical team"
+                      alt="Tim Field Engineering Sucofindo"
+                      
                     />
                   </div>
                 </div>
               </div>
             </div>
 
+            {/* Values / Service Section */}
             <div
               className="values-section"
               data-aos="fade-up"
@@ -142,11 +137,10 @@ function About() {
             >
               <div className="row">
                 <div className="col-lg-12 text-center">
-                  <h3>Our Core Values</h3>
+                  <h3>Layanan & Kompetensi Utama</h3>
 
                   <p className="section-description">
-                    These principles guide everything we do in our commitment to
-                    exceptional healthcare
+                    Pilar operasional PT Sucofindo JIP Duri & Minas untuk menjamin keselamatan dan keandalan operasional migas
                   </p>
                 </div>
               </div>
@@ -159,14 +153,13 @@ function About() {
                 >
                   <div className="value-item">
                     <div className="value-icon">
-                      <i className="bi bi-heart-pulse"></i>
+                      <i className="bi bi-shield-check"></i>
                     </div>
 
-                    <h4>Compassion</h4>
+                    <h4>Inspeksi Teknik & NDT</h4>
 
                     <p>
-                      Providing care with empathy and understanding for every
-                      patient's unique needs and circumstances.
+                      Pemeriksaan pipa penyalur, bejana tekan, tangki penyimpanan, dan pengujian material tanpa merusak (NDT) untuk mendeteksi korosi/keretakan.
                     </p>
                   </div>
                 </div>
@@ -178,14 +171,13 @@ function About() {
                 >
                   <div className="value-item">
                     <div className="value-icon">
-                      <i className="bi bi-shield-check"></i>
+                      <i className="bi bi-file-earmark-code"></i>
                     </div>
 
-                    <h4>Excellence</h4>
+                    <h4>Field Engineering & Drafting</h4>
 
                     <p>
-                      Maintaining the highest standards of medical care through
-                      continuous learning and innovation.
+                      Penyusunan dan updating cetak biru (as-built drawing) serta pengelolaan basis data teknis komponen lapangan minyak.
                     </p>
                   </div>
                 </div>
@@ -197,14 +189,13 @@ function About() {
                 >
                   <div className="value-item">
                     <div className="value-icon">
-                      <i className="bi bi-people"></i>
+                      <i className="bi bi-speedometer2"></i>
                     </div>
 
-                    <h4>Integrity</h4>
+                    <h4>Pengujian & Kalibrasi</h4>
 
                     <p>
-                      Building trust through honest communication and ethical
-                      practices in all our interactions.
+                      Kalibrasi instrumen pengukur tekanan, suhu, dan volume agar beroperasi dengan presisi tinggi sesuai standar ISO/SNI.
                     </p>
                   </div>
                 </div>
@@ -216,20 +207,20 @@ function About() {
                 >
                   <div className="value-item">
                     <div className="value-icon">
-                      <i className="bi bi-lightbulb"></i>
+                      <i className="bi bi-award"></i>
                     </div>
 
-                    <h4>Innovation</h4>
+                    <h4>Sertifikasi Kelaikan</h4>
 
                     <p>
-                      Embracing cutting-edge technology and treatments to
-                      improve patient outcomes.
+                      Penerbitan rekomendasi dan sertifikasi kelayakan pakai peralatan mekanikal & elektrikal sesuai ketentuan keselamatan kerja K3.
                     </p>
                   </div>
                 </div>
               </div>
             </div>
 
+            {/* Certifications Section */}
             <div
               className="certifications-section"
               data-aos="fade-up"
@@ -237,83 +228,107 @@ function About() {
             >
               <div className="row">
                 <div className="col-lg-12 text-center">
-                  <h3>Accreditations &amp; Certifications</h3>
+                  <h3>Akreditasi &amp; Sertifikasi (Nasional &amp; Internasional)</h3>
 
                   <p className="section-description">
-                    Recognized by leading healthcare organizations for our
-                    commitment to quality care
+                    Diakui oleh otoritas keselamatan kerja nasional serta lembaga standardisasi internasional untuk menjamin mutu dan keandalan operasional migas
                   </p>
                 </div>
               </div>
 
-              <div className="row justify-content-center">
+              <div className="row justify-content-center align-items-center">
+                {/* ISO 9001 */}
                 <div
                   className="col-lg-2 col-md-3 col-sm-4 col-6"
                   data-aos="zoom-in"
                   data-aos-delay="100"
                 >
-                  <div className="certification-item">
+                  <div className="certification-item flex-column justify-content-center p-3">
                     <img
-                      src="assets/img/clients/clients-1.webp"
-                      className="img-fluid"
-                      alt="Healthcare certification"
+                      src="https://img.icons8.com/color/96/iso.png"
+                      className="img-fluid mb-2"
+                      style={{ maxHeight: "45px" }}
+                      alt="ISO 9001 Certification"
                     />
+                    <span style={{ fontSize: "0.8rem", fontWeight: "600" }}>
+                      ISO 9001 Certification
+                    </span>
                   </div>
                 </div>
 
+                {/* ISO 17020 */}
                 <div
                   className="col-lg-2 col-md-3 col-sm-4 col-6"
                   data-aos="zoom-in"
                   data-aos-delay="200"
                 >
-                  <div className="certification-item">
+                  <div className="certification-item flex-column justify-content-center p-3">
                     <img
-                      src="assets/img/clients/clients-2.webp"
-                      className="img-fluid"
-                      alt="Medical accreditation"
+                      src="https://img.icons8.com/color/96/diploma.png"
+                      className="img-fluid mb-2"
+                      style={{ maxHeight: "45px" }}
+                      alt="ISO 17020 Inspection Body"
                     />
+                    <span style={{ fontSize: "0.8rem", fontWeight: "600" }}>
+                      ISO 17020 Inspection Body
+                    </span>
                   </div>
                 </div>
 
+                {/* ISO 17025 */}
                 <div
                   className="col-lg-2 col-md-3 col-sm-4 col-6"
                   data-aos="zoom-in"
                   data-aos-delay="300"
                 >
-                  <div className="certification-item">
+                  <div className="certification-item flex-column justify-content-center p-3">
                     <img
-                      src="assets/img/clients/clients-3.webp"
-                      className="img-fluid"
-                      alt="Healthcare certification"
+                      src="https://img.icons8.com/color/96/passed-check.png"
+                      className="img-fluid mb-2"
+                      style={{ maxHeight: "45px" }}
+                      alt="ISO 17025 Calibration Standard"
                     />
+                    <span style={{ fontSize: "0.8rem", fontWeight: "600" }}>
+                      ISO 17025 Calibration Standard
+                    </span>
                   </div>
                 </div>
 
+                {/* ISO 45001 */}
                 <div
                   className="col-lg-2 col-md-3 col-sm-4 col-6"
                   data-aos="zoom-in"
                   data-aos-delay="400"
                 >
-                  <div className="certification-item">
+                  <div className="certification-item flex-column justify-content-center p-3">
                     <img
-                      src="assets/img/clients/clients-4.webp"
-                      className="img-fluid"
-                      alt="Medical certification"
+                      src="https://img.icons8.com/color/96/guarantee.png"
+                      className="img-fluid mb-2"
+                      style={{ maxHeight: "45px" }}
+                      alt="ISO 45001 K3 Standard"
                     />
+                    <span style={{ fontSize: "0.8rem", fontWeight: "600" }}>
+                      ISO 45001 K3 Standard
+                    </span>
                   </div>
                 </div>
 
+                {/* Akreditasi KAN */}
                 <div
                   className="col-lg-2 col-md-3 col-sm-4 col-6"
                   data-aos="zoom-in"
                   data-aos-delay="500"
                 >
-                  <div className="certification-item">
+                  <div className="certification-item flex-column justify-content-center p-3">
                     <img
-                      src="assets/img/clients/clients-5.webp"
-                      className="img-fluid"
-                      alt="Healthcare accreditation"
+                      src="https://img.icons8.com/color/96/verified-account.png"
+                      className="img-fluid mb-2"
+                      style={{ maxHeight: "45px" }}
+                      alt="Akreditasi KAN"
                     />
+                    <span style={{ fontSize: "0.8rem", fontWeight: "600" }}>
+                      Akreditasi KAN
+                    </span>
                   </div>
                 </div>
               </div>
@@ -332,7 +347,6 @@ function About() {
       >
         <i className="bi bi-arrow-up-short"></i>
       </a>
-
     </div>
   );
 }
