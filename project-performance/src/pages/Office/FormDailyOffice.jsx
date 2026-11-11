@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import Header from "../../components/header";
 import Footer from "../../components/footer";
 import { supabase } from "../../lib/supabase";
+import { calculateAndSaveAdminPerformance } from "../../lib/adminPerformance";
 import "../../../public/assets/css/main.css";
 
 const STATUS_LIST = ["Finish", "Continue", "Partial", "Revisi"];
@@ -20,6 +21,8 @@ const emptySegment = () => ({
   jointSampai: "",
   progress: "",
   catatan: "",
+  kendala: "tidak", // "ya" | "tidak" -> kendala dari lapangan
+  kendalaKet: "",
 });
 
 // Satu blok SPK bisa berisi beberapa segment
@@ -28,6 +31,9 @@ const emptySpk = () => ({ spkId: "", segments: [emptySegment()] });
 const emptyKegiatan = () => ({ kategori: "", keterangan: "" });
 
 const pad = (n) => String(n + 1).padStart(2, "0");
+
+// kunci pencocokan admin <-> lapangan: SPK + work order
+const fieldKey = (spk, wo) => `${spk}|${wo}`;
 
 function FormDailyOffice() {
   const [header, setHeader] = useState({
@@ -42,6 +48,8 @@ function FormDailyOffice() {
   const [employeeNoBatch, setEmployeeNoBatch] = useState("");
   const [spkList, setSpkList] = useState([]);
   const [segmentList, setSegmentList] = useState([]);
+  // total joint yang sudah diinput lapangan per (SPK + work order)
+  const [fieldJoints, setFieldJoints] = useState({});
 
   useEffect(() => {
     const fetchData = async () => {
@@ -66,6 +74,23 @@ function FormDailyOffice() {
         console.error("Gagal mengambil segmen:", segmentError.message);
       } else {
         setSegmentList(segmentData ?? []);
+      }
+
+      // Mengambil joint yang sudah diinput lapangan (batas untuk admin)
+      const { data: fieldData, error: fieldError } = await supabase
+        .from("field_daily_reports")
+        .select("spk_no, work_order, total_joints");
+
+      if (fieldError) {
+        console.error("Gagal mengambil data lapangan:", fieldError.message);
+      } else {
+        const map = {};
+        (fieldData ?? []).forEach((r) => {
+          if (!r.spk_no || !r.work_order) return;
+          const k = fieldKey(r.spk_no, r.work_order);
+          map[k] = (map[k] ?? 0) + (Number(r.total_joints) || 0);
+        });
+        setFieldJoints(map);
       }
 
       // Mengambil data karyawan yang sedang login
@@ -115,14 +140,19 @@ function FormDailyOffice() {
           : {
               ...b,
               spkId,
-              // reset segment saat SPK berubah
-              segments: b.segments.map((s) => ({ ...s, segmentId: "" })),
+              // reset segment (dan joint-nya) saat SPK berubah
+              segments: b.segments.map((s) => ({
+                ...s,
+                segmentId: "",
+                jointDari: "",
+                jointSampai: "",
+              })),
             },
       ),
     );
 
-  const updateSegment = (i, j, e) => {
-    const { name, value } = e.target;
+  // ubah beberapa field sekaligus pada satu segment
+  const patchSegment = (i, j, patch) =>
     setSpkBlocks((blocks) =>
       blocks.map((b, bi) =>
         bi !== i
@@ -130,11 +160,28 @@ function FormDailyOffice() {
           : {
               ...b,
               segments: b.segments.map((s, si) =>
-                si === j ? { ...s, [name]: value } : s,
+                si === j ? { ...s, ...patch } : s,
               ),
             },
       ),
     );
+
+  const updateSegment = (i, j, e) => {
+    const { name, value } = e.target;
+
+    // pilih segment -> rentang joint dari lapangan langsung ditampilkan
+    // (admin boleh menguranginya, tidak boleh melebihinya)
+    if (name === "segmentId") {
+      const max = value ? fieldJoints[fieldKey(spkBlocks[i].spkId, value)] : undefined;
+      patchSegment(i, j, {
+        segmentId: value,
+        jointDari: max ? "1" : "",
+        jointSampai: max ? String(max) : "",
+      });
+      return;
+    }
+
+    patchSegment(i, j, { [name]: value });
   };
 
   const addSegment = (i) =>
@@ -173,12 +220,26 @@ function FormDailyOffice() {
     }
     for (const b of spkBlocks) {
       for (const s of b.segments) {
+        const max = fieldJoints[fieldKey(b.spkId, s.segmentId)];
+
+        if (max === undefined) {
+          return "Segment yang dipilih belum diinput oleh lapangan.";
+        }
         if (
           s.jointDari &&
           s.jointSampai &&
           Number(s.jointSampai) < Number(s.jointDari)
         ) {
           return "Joint akhir tidak boleh lebih kecil dari joint awal.";
+        }
+        if (
+          (s.jointDari && Number(s.jointDari) > max) ||
+          (s.jointSampai && Number(s.jointSampai) > max)
+        ) {
+          return `Joint melebihi data lapangan (maksimal ${max}).`;
+        }
+        if (s.kendala === "ya" && !s.kendalaKet.trim()) {
+          return "Isi keterangan kendala lapangan.";
         }
       }
     }
@@ -214,6 +275,8 @@ function FormDailyOffice() {
         progress: s.progress === "" ? null : Number(s.progress),
         other_activities: null,
         notes_other_activities: null,
+        field_obstacle: s.kendala === "ya",
+        field_obstacle_note: s.kendala === "ya" ? s.kendalaKet.trim() : null,
       })),
     );
 
@@ -234,6 +297,8 @@ function FormDailyOffice() {
         progress: null,
         other_activities: k.kategori,
         notes_other_activities: k.keterangan || null,
+        field_obstacle: false,
+        field_obstacle_note: null,
       }));
 
     setSaving(true);
@@ -256,6 +321,14 @@ function FormDailyOffice() {
       );
 
       if (attError) throw attError;
+
+      // 3. Hitung & simpan performance admin (riwayat; yang terbaru = nilai saat ini).
+      //    Kalau gagal, daily tetap tersimpan.
+      try {
+        await calculateAndSaveAdminPerformance(employeeNoBatch, header.tanggal);
+      } catch (perfErr) {
+        console.error("Gagal menghitung performance:", perfErr);
+      }
 
       setSent(true);
 
@@ -432,118 +505,193 @@ function FormDailyOffice() {
                       </button>
                     </div>
 
-                    {block.segments.map((seg, j) => (
-                      <div className="df-segment" key={j}>
-                        <div className="df-segment-title">
-                          <span>
-                            <span className="df-segment-no">{pad(j)}</span>
-                            Segment pekerjaan
-                          </span>
-                          {block.segments.length > 1 && (
-                            <button
-                              type="button"
-                              className="df-btn-danger"
-                              onClick={() => removeSegment(i, j)}
-                            >
-                              Hapus
-                            </button>
-                          )}
-                        </div>
+                    {block.segments.map((seg, j) => {
+                      // joint maksimal sesuai input lapangan (undefined = lapangan belum input)
+                      const fieldMax = seg.segmentId
+                        ? fieldJoints[fieldKey(block.spkId, seg.segmentId)]
+                        : undefined;
 
-                        <div className="df-grid">
-                          <label className="df-field df-full">
+                      return (
+                        <div className="df-segment" key={j}>
+                          <div className="df-segment-title">
                             <span>
-                              Kode segment / line number{" "}
-                              <span className="df-req">*</span>
+                              <span className="df-segment-no">{pad(j)}</span>
+                              Segment pekerjaan
                             </span>
-                            <select
-                              name="segmentId"
-                              value={seg.segmentId}
-                              onChange={(e) => updateSegment(i, j, e)}
-                              required
-                              disabled={!block.spkId}
-                            >
-                              <option value="">Pilih Segment</option>
-                              {segmentOptions.map((segment) => (
-                                <option
-                                  key={segment.work_order}
-                                  value={segment.work_order}
+                            {block.segments.length > 1 && (
+                              <button
+                                type="button"
+                                className="df-btn-danger"
+                                onClick={() => removeSegment(i, j)}
+                              >
+                                Hapus
+                              </button>
+                            )}
+                          </div>
+
+                          <div className="df-grid">
+                            <label className="df-field df-full">
+                              <span>
+                                Kode segment / line number{" "}
+                                <span className="df-req">*</span>
+                              </span>
+                              <select
+                                name="segmentId"
+                                value={seg.segmentId}
+                                onChange={(e) => updateSegment(i, j, e)}
+                                required
+                                disabled={!block.spkId}
+                              >
+                                <option value="">Pilih Segment</option>
+                                {segmentOptions.map((segment) => (
+                                  <option
+                                    key={segment.work_order}
+                                    value={segment.work_order}
+                                  >
+                                    {segment.no_segment}. {segment.segment_desc}
+                                  </option>
+                                ))}
+                              </select>
+                              {seg.segmentId && (
+                                <small
+                                  style={{
+                                    display: "block",
+                                    marginTop: 4,
+                                    opacity: 0.75,
+                                  }}
                                 >
-                                  {segment.no_segment}. {segment.segment_desc}
-                                </option>
-                              ))}
-                            </select>
-                          </label>
+                                  {fieldMax === undefined
+                                    ? "Lapangan belum menginput segment ini."
+                                    : `Joint dari lapangan: 1 - ${fieldMax} (boleh dikurangi, tidak boleh melebihi).`}
+                                </small>
+                              )}
+                            </label>
 
-                          <label className="df-field">
-                            <span>
-                              Status <span className="df-req">*</span>
-                            </span>
-                            <select
-                              name="status"
-                              value={seg.status}
-                              onChange={(e) => updateSegment(i, j, e)}
-                              required
-                            >
-                              <option value="">Pilih status</option>
-                              {STATUS_LIST.map((s) => (
-                                <option key={s} value={s}>
-                                  {s}
-                                </option>
-                              ))}
-                            </select>
-                          </label>
+                            <label className="df-field">
+                              <span>
+                                Status <span className="df-req">*</span>
+                              </span>
+                              <select
+                                name="status"
+                                value={seg.status}
+                                onChange={(e) => updateSegment(i, j, e)}
+                                required
+                              >
+                                <option value="">Pilih status</option>
+                                {STATUS_LIST.map((s) => (
+                                  <option key={s} value={s}>
+                                    {s}
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
 
-                          <label className="df-field">
-                            <span>Progress % (opsional)</span>
-                            <input
-                              type="number"
-                              name="progress"
-                              placeholder="0 - 100"
-                              min="0"
-                              max="100"
-                              value={seg.progress}
-                              onChange={(e) => updateSegment(i, j, e)}
-                            />
-                          </label>
+                            <label className="df-field">
+                              <span>Progress % (opsional)</span>
+                              <input
+                                type="number"
+                                name="progress"
+                                placeholder="0 - 100"
+                                min="0"
+                                max="100"
+                                value={seg.progress}
+                                onChange={(e) => updateSegment(i, j, e)}
+                              />
+                            </label>
 
-                          <label className="df-field">
-                            <span>Joint awal</span>
-                            <input
-                              type="number"
-                              name="jointDari"
-                              placeholder="Joint awal"
-                              min="1"
-                              value={seg.jointDari}
-                              onChange={(e) => updateSegment(i, j, e)}
-                            />
-                          </label>
+                            <label className="df-field">
+                              <span>Joint awal</span>
+                              <input
+                                type="number"
+                                name="jointDari"
+                                placeholder="Joint awal"
+                                min="1"
+                                max={fieldMax || undefined}
+                                value={seg.jointDari}
+                                onChange={(e) => updateSegment(i, j, e)}
+                              />
+                            </label>
 
-                          <label className="df-field">
-                            <span>Joint akhir</span>
-                            <input
-                              type="number"
-                              name="jointSampai"
-                              placeholder="Joint akhir"
-                              min="1"
-                              value={seg.jointSampai}
-                              onChange={(e) => updateSegment(i, j, e)}
-                            />
-                          </label>
+                            <label className="df-field">
+                              <span>Joint akhir</span>
+                              <input
+                                type="number"
+                                name="jointSampai"
+                                placeholder="Joint akhir"
+                                min="1"
+                                max={fieldMax || undefined}
+                                value={seg.jointSampai}
+                                onChange={(e) => updateSegment(i, j, e)}
+                              />
+                            </label>
 
-                          <label className="df-field df-full">
-                            <span>Catatan segment (opsional)</span>
-                            <input
-                              type="text"
-                              name="catatan"
-                              placeholder="Contoh: foto mid pkm"
-                              value={seg.catatan}
-                              onChange={(e) => updateSegment(i, j, e)}
-                            />
-                          </label>
+                            <label className="df-field df-full">
+                              <span>Catatan segment (opsional)</span>
+                              <input
+                                type="text"
+                                name="catatan"
+                                placeholder="Contoh: foto mid pkm"
+                                value={seg.catatan}
+                                onChange={(e) => updateSegment(i, j, e)}
+                              />
+                            </label>
+
+                            {/* Kendala dari lapangan */}
+                            <div className="df-field df-full">
+                              <span>Terkendala dari lapangan?</span>
+                              <div style={{ display: "flex", gap: 20, marginTop: 6 }}>
+                                {[
+                                  ["tidak", "Tidak"],
+                                  ["ya", "Ya"],
+                                ].map(([val, label]) => (
+                                  <label
+                                    key={val}
+                                    style={{
+                                      display: "inline-flex",
+                                      alignItems: "center",
+                                      gap: 6,
+                                      cursor: "pointer",
+                                    }}
+                                  >
+                                    <input
+                                      type="radio"
+                                      name={`kendala-${i}-${j}`}
+                                      value={val}
+                                      checked={seg.kendala === val}
+                                      onChange={() =>
+                                        patchSegment(i, j, {
+                                          kendala: val,
+                                          kendalaKet: val === "ya" ? seg.kendalaKet : "",
+                                        })
+                                      }
+                                      style={{ width: "auto" }}
+                                    />
+                                    {label}
+                                  </label>
+                                ))}
+                              </div>
+                            </div>
+
+                            {seg.kendala === "ya" && (
+                              <label className="df-field df-full">
+                                <span>
+                                  Keterangan kendala lapangan{" "}
+                                  <span className="df-req">*</span>
+                                </span>
+                                <input
+                                  type="text"
+                                  name="kendalaKet"
+                                  placeholder="Contoh: data dari lapangan belum lengkap"
+                                  value={seg.kendalaKet}
+                                  onChange={(e) => updateSegment(i, j, e)}
+                                  required
+                                />
+                              </label>
+                            )}
+                          </div>
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 );
               })}

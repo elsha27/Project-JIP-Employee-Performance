@@ -8,6 +8,7 @@ import Contact from "./pages/Contact";
 import Login from "./pages/Login";
 import DashboardSPV from "./pages/SPV/dashboard_spv";
 import PositionRoute from "./components/PositionRoute";
+import DaftarDaily from "./pages/DaftarDaily";
 
 function App() {
   return (
@@ -21,6 +22,14 @@ function App() {
         <Route path="/login" element={<Login />} />
 
         {/* halaman yang harus login */}
+        <Route
+          path="/DaftarDaily"
+          element={
+            <PositionRoute allowPositions={["ADMIN", "PMCOW"]}>
+              <DaftarDaily />
+            </PositionRoute>
+          }
+        />
         <Route
           path="/formDailyOffice"
           element={

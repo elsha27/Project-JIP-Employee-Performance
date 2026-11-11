@@ -5,8 +5,8 @@ import { useNavigate } from "react-router-dom";
 import { supabase } from "../lib/supabase";
 
 const ROUTE_BY_POSITION = {
-  admin: "/formDailyOffice",
-  pmcow: "/formDailyTeknisi",
+  admin: "/DaftarDaily",
+  pmcow: "/DaftarDaily",
   supervisor: "/DashboardSPV",
 };
 
@@ -70,7 +70,7 @@ export default function Login() {
     setConfirmPassword("");
   };
 
-  // Helper untuk mencari data karyawan secara aman melalui fungsi RPC Supabase (Logika Form 1)
+  // Helper untuk mencari data karyawan secara aman melalui fungsi RPC Supabase
   const fetchEmployeeData = async (batchInput) => {
     const cleanBatch = batchInput.trim();
     if (!cleanBatch) return null;
@@ -343,7 +343,7 @@ export default function Login() {
                         </form>
                       </div>
 
-                      {/* Animasi latar belakang dari Form 2 */}
+                      {/* Animasi latar belakang */}
                       <div className="background-elements">
                         <div className="element element-1"></div>
                         <div className="element element-2"></div>

@@ -1,11 +1,22 @@
+<<<<<<< HEAD
 ﻿
 import { useEffect, useMemo, useState } from "react";
 import "/public/assets/css/main.css";
 import "/public/assets/DashboardAdmin.css";
+=======
+﻿import { useEffect, useMemo, useState } from "react";
+>>>>>>> e461425 (logika performance 11/11/2026)
 import { useNavigate } from "react-router-dom";
+import Header from "../../components/header";
+import Footer from "../../components/footer";
 import { supabase } from "../../lib/supabase";
-import TambahKaryawan from "./TambahKaryawan";
+import "../../../public/assets/css/main.css";
+import SpvDashboardView from "./SpvDashboardView";
+import SpvDailyPanel from "./SpvDailyPanel";
+import SpvSpkSegment from "./SpvSpkSegment";
+import SpvKaryawan from "./SpvKaryawan";
 
+<<<<<<< HEAD
 const defaultRange = () => {
   const today = new Date();
   const start = new Date(today);
@@ -32,6 +43,18 @@ const toDisplayValue = (value) => {
 const safeNumber = (value) => {
   const number = Number(value);
   return Number.isFinite(number) ? number : 0;
+=======
+const MENU = [
+  { key: "dashboard", label: "Dashboard", icon: "bi-speedometer2" },
+  { key: "daily", label: "Daftar Daily", icon: "bi-journal-text" },
+  { key: "spk", label: "Daftar SPK & Segment", icon: "bi-diagram-3" },
+  { key: "karyawan", label: "Daftar Data Karyawan", icon: "bi-people" },
+];
+
+const initialMenu = () => {
+  const hash = window.location.hash.replace("#", "");
+  return MENU.some((m) => m.key === hash) ? hash : "dashboard";
+>>>>>>> e461425 (logika performance 11/11/2026)
 };
 
 const getReportPrimaryKey = (report) =>
@@ -83,6 +106,7 @@ const isCompletedStatus = (status) =>
     normalize(status)
   );
 
+<<<<<<< HEAD
 const getStatusBadgeClass = (status) => {
   const normalized = normalize(status);
 
@@ -128,13 +152,19 @@ function DashboardSPV() {
     search: "",
   });
 
+=======
+function DashboardSPV() {
+  const navigate = useNavigate();
+  const [menu, setMenu] = useState(initialMenu);
+>>>>>>> e461425 (logika performance 11/11/2026)
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [successMessage, setSuccessMessage] = useState("");
   const [refreshKey, setRefreshKey] = useState(0);
-  const [selectedReport, setSelectedReport] = useState(null);
+  const [updatedAt, setUpdatedAt] = useState(null);
   const [actioningId, setActioningId] = useState(null);
 
+<<<<<<< HEAD
   const [showAddEmployeeModal, setShowAddEmployeeModal] = useState(false);
   const [employeeSuccessMsg, setEmployeeSuccessMsg] = useState("");
 
@@ -143,12 +173,14 @@ function DashboardSPV() {
     adminReports: [],
     crewLinks: [],
     reportSegments: [],
+=======
+  const [data, setData] = useState({
+    fieldReports: [],
+    adminReports: [],
+>>>>>>> e461425 (logika performance 11/11/2026)
     employees: [],
-    attendance: [],
     spkRecords: [],
     segments: [],
-    performanceRules: [],
-    performanceRecords: [],
   });
 
   // =========================================================
@@ -158,6 +190,7 @@ function DashboardSPV() {
   useEffect(() => {
     let active = true;
 
+<<<<<<< HEAD
     const loadDashboard = async () => {
       setLoading(true);
       setError("");
@@ -260,6 +293,50 @@ function DashboardSPV() {
       } finally {
         if (active) setLoading(false);
       }
+=======
+    const load = async () => {
+      // loading penuh hanya saat pertama kali; refresh berjalan di latar belakang
+      const [field, admin, emp, spk, seg] = await Promise.all([
+        supabase
+          .from("field_daily_reports")
+          .select("*")
+          .order("report_date", { ascending: false })
+          .order("created_at", { ascending: false }),
+        supabase
+          .from("daily_report_admin")
+          .select("*")
+          .order("report_date", { ascending: false })
+          .order("created_at", { ascending: false }),
+        // password sengaja tidak diambil
+        supabase
+          .from("employees")
+          .select("no_batch, created_at, employee_name, employee_position, user_id, email, admin_batch, drafter_batch, is_active")
+          .order("employee_name", { ascending: true }),
+        supabase.from("spk").select("*").order("spk_number", { ascending: true }),
+        supabase.from("segments").select("*").order("work_order", { ascending: true }),
+      ]);
+
+      if (!active) return;
+
+      const errs = [
+        field.error && "Daily lapangan: " + field.error.message,
+        admin.error && "Daily admin: " + admin.error.message,
+        emp.error && "Karyawan: " + emp.error.message,
+        spk.error && "SPK: " + spk.error.message,
+        seg.error && "Segment: " + seg.error.message,
+      ].filter(Boolean);
+      setError(errs.join(" | "));
+
+      setData({
+        fieldReports: field.data ?? [],
+        adminReports: admin.data ?? [],
+        employees: emp.data ?? [],
+        spkRecords: spk.data ?? [],
+        segments: seg.data ?? [],
+      });
+      setUpdatedAt(new Date().toISOString());
+      setLoading(false);
+>>>>>>> e461425 (logika performance 11/11/2026)
     };
 
     loadDashboard();
@@ -269,6 +346,7 @@ function DashboardSPV() {
     };
   }, [refreshKey]);
 
+<<<<<<< HEAD
   // =========================================================
   // DATA PEKERJA
   // =========================================================
@@ -729,6 +807,22 @@ function DashboardSPV() {
   // VERIFIKASI LAPORAN
   // =========================================================
 
+=======
+  const refresh = () => setRefreshKey((v) => v + 1);
+
+  const employeeMap = useMemo(
+    () =>
+      Object.fromEntries(
+        data.employees.map((e) => [
+          String(e.no_batch ?? ""),
+          { name: e.employee_name ?? "-", position: e.employee_position ?? "-" },
+        ]),
+      ),
+    [data.employees],
+  );
+
+  /* ---------- verifikasi / tolak laporan lapangan  ---------- */
+>>>>>>> e461425 (logika performance 11/11/2026)
   const onReportAction = async (report, action) => {
     const reportId = getReportPrimaryKey(report);
 
@@ -748,6 +842,7 @@ function DashboardSPV() {
       reject: "Yakin ingin menolak laporan ini?",
       revision: "Kembalikan laporan ini untuk diperiksa kembali?",
     };
+<<<<<<< HEAD
 
     if (!confirmMessages[action]) return;
 
@@ -756,8 +851,21 @@ function DashboardSPV() {
     setError("");
     setSuccessMessage("");
     setActioningId(reportId);
+=======
+    const nextAction = actionMap[action];
+    if (!nextAction) return;
+
+    const confirmMessage =
+      action === "approve"
+        ? "Yakin ingin memverifikasi laporan ini?"
+        : action === "reject"
+          ? "Yakin ingin menolak laporan ini?"
+          : "Yakin ingin mengembalikan laporan ini untuk revisi?";
+    if (!window.confirm(confirmMessage)) return;
+>>>>>>> e461425 (logika performance 11/11/2026)
 
     try {
+<<<<<<< HEAD
       const {
         data: { user },
         error: userError,
@@ -940,23 +1048,116 @@ function DashboardSPV() {
       // Refresh karena status laporan mungkin sudah berubah
       // sebelum penyimpanan performance gagal.
       setRefreshKey((value) => value + 1);
+=======
+      const { error: updateError } = await supabase
+        .from("field_daily_reports")
+        .update(nextAction)
+        .eq("id", reportKey);
+      if (updateError) throw updateError;
+
+      refresh();
+    } catch (err) {
+      setError(err?.message || "Gagal memperbarui status laporan.");
+>>>>>>> e461425 (logika performance 11/11/2026)
     } finally {
       setActioningId(null);
     }
   };
 
+<<<<<<< HEAD
   // =========================================================
   // TAMPILAN
   // =========================================================
+=======
+  const changeMenu = (key) => {
+    setMenu(key);
+    window.history.replaceState(null, "", `#${key}`);
+    window.scrollTo({ top: 0 });
+  };
+
+  const handleLogout = async () => {
+    await supabase.auth.signOut();
+    navigate("/login", { replace: true });
+  };
+>>>>>>> e461425 (logika performance 11/11/2026)
 
   return (
-    <div className="metis-app">
-      <header className="metis-header">
-        <div className="metis-brand">
-          <a className="logo" href="#!">
-            <span className="logo-box">J</span> JIP
-          </a>
+    <div className="appointment-page df-page sp-page">
+      <Header />
+
+      <main className="main">
+        <div className="page-title"></div>
+        <p></p>
+
+        <div className="sp-shell">
+          {/* ===== SIDEBAR ===== */}
+          <aside className="sp-sidebar">
+            <nav>
+              {MENU.map((m) => (
+                <button
+                  key={m.key}
+                  type="button"
+                  className={menu === m.key ? "sp-nav-item active" : "sp-nav-item"}
+                  onClick={() => changeMenu(m.key)}
+                >
+                  <i className={`bi ${m.icon}`} />
+                  <span>{m.label}</span>
+                </button>
+              ))}
+            </nav>
+
+            <div className="sp-nav-label">AKUN</div>
+            <button type="button" className="sp-nav-item" onClick={handleLogout}>
+              <i className="bi bi-box-arrow-right" />
+              <span>Logout</span>
+            </button>
+          </aside>
+
+          {/* ===== KONTEN ===== */}
+          <section className="sp-content">
+            {error && <div className="sp-alert sp-alert-error">{error}</div>}
+
+            {loading ? (
+              <div className="sp-card sp-loading">Memuat data...</div>
+            ) : (
+              <>
+                {menu === "dashboard" && (
+                  <SpvDashboardView
+                    fieldReports={data.fieldReports}
+                    adminReports={data.adminReports}
+                    employees={data.employees}
+                    employeeMap={employeeMap}
+                    updatedAt={updatedAt}
+                    onRefresh={refresh}
+                  />
+                )}
+
+                {menu === "daily" && (
+                  <SpvDailyPanel
+                    adminRows={data.adminReports}
+                    fieldRows={data.fieldReports}
+                    employees={data.employees}
+                    onAction={onReportAction}
+                    actioningId={actioningId}
+                  />
+                )}
+
+                {menu === "spk" && (
+                  <SpvSpkSegment
+                    spkRecords={data.spkRecords}
+                    segments={data.segments}
+                    onChanged={refresh}
+                  />
+                )}
+
+                {menu === "karyawan" && (
+                  <SpvKaryawan employees={data.employees} onChanged={refresh} />
+                )}
+              </>
+            )}
+          </section>
         </div>
+<<<<<<< HEAD
 
         <div className="metis-actions d-flex align-items-center gap-2">
           <button
@@ -1843,6 +2044,11 @@ function DashboardSPV() {
           </div>
         </div>
       )}
+=======
+      </main>
+
+      <Footer />
+>>>>>>> e461425 (logika performance 11/11/2026)
     </div>
   );
 }
