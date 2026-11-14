@@ -5,16 +5,68 @@ const POSITIONS = ["ADMIN", "SUPERVISOR", "PMCOW", "DRAFTER", "CREW"];
 
 const posOf = (e) => String(e?.employee_position ?? "").trim().toUpperCase();
 const isActive = (e) => e?.is_active !== false;
+// drafter = berposisi DRAFTER, atau karyawan (mis. ADMIN) yang ditandai juga bertugas sebagai drafter
+const isDrafterRole = (e) => posOf(e) === "DRAFTER" || e?.is_drafter === true;
+// admin = berposisi ADMIN, atau karyawan (mis. DRAFTER) yang ditandai juga bertugas sebagai admin
+const isAdminRole = (e) => posOf(e) === "ADMIN" || e?.is_admin === true;
 const optionLabel = (e) => `${e.employee_name} (${e.no_batch})`;
+
+/* ---------- centang "juga drafter" (untuk posisi ADMIN) ---------- */
+function DrafterCheck({ checked, onChange }) {
+  return (
+    <div className="mb-3 form-check">
+      <input
+        type="checkbox"
+        className="form-check-input"
+        id="chk-juga-drafter"
+        checked={checked}
+        onChange={(e) => onChange(e.target.checked)}
+      />
+      <label className="form-check-label" htmlFor="chk-juga-drafter">
+        Juga bertugas sebagai drafter
+      </label>
+      <div>
+        <small className="text-muted">
+          Karyawan ini akan muncul di pilihan drafter saat mengatur PMCOW.
+        </small>
+      </div>
+    </div>
+  );
+}
+
+/* ---------- centang "juga admin" (untuk posisi DRAFTER) ---------- */
+function AdminCheck({ checked, onChange }) {
+  return (
+    <div className="mb-3 form-check">
+      <input
+        type="checkbox"
+        className="form-check-input"
+        id="chk-juga-admin"
+        checked={checked}
+        onChange={(e) => onChange(e.target.checked)}
+      />
+      <label className="form-check-label" htmlFor="chk-juga-admin">
+        Juga bertugas sebagai admin
+      </label>
+      <div>
+        <small className="text-muted">
+          Karyawan ini akan muncul di pilihan admin saat mengatur PMCOW. Login memakai posisi utama, dan
+          posisi DRAFTER belum punya halaman web. Pilih ADMIN sebagai posisi utama kalau orang ini perlu
+          mengisi daily admin.
+        </small>
+      </div>
+    </div>
+  );
+}
 
 /* ---------- dropdown admin & drafter (khusus posisi PMCOW) ---------- */
 function RelasiPmcow({ employees, adminBatch, drafterBatch, onChange }) {
   // hanya yang aktif; yang sedang terpilih tetap tampil walau sudah nonaktif
   const admins = employees.filter(
-    (e) => posOf(e) === "ADMIN" && (isActive(e) || e.no_batch === adminBatch),
+    (e) => isAdminRole(e) && (isActive(e) || e.no_batch === adminBatch),
   );
   const drafters = employees.filter(
-    (e) => posOf(e) === "DRAFTER" && (isActive(e) || e.no_batch === drafterBatch),
+    (e) => isDrafterRole(e) && (isActive(e) || e.no_batch === drafterBatch),
   );
 
   return (
@@ -33,11 +85,12 @@ function RelasiPmcow({ employees, adminBatch, drafterBatch, onChange }) {
           {admins.map((a) => (
             <option key={a.no_batch} value={a.no_batch}>
               {optionLabel(a)}
+              {posOf(a) === "DRAFTER" ? " - Drafter" : ""}
             </option>
           ))}
         </select>
         {admins.length === 0 && (
-          <small className="text-muted">Belum ada karyawan berposisi ADMIN yang aktif.</small>
+          <small className="text-muted">Belum ada karyawan aktif yang berperan sebagai admin.</small>
         )}
       </div>
 
@@ -52,11 +105,12 @@ function RelasiPmcow({ employees, adminBatch, drafterBatch, onChange }) {
           {drafters.map((d) => (
             <option key={d.no_batch} value={d.no_batch}>
               {optionLabel(d)}
+              {posOf(d) === "ADMIN" ? " - Admin" : ""}
             </option>
           ))}
         </select>
         {drafters.length === 0 && (
-          <small className="text-muted">Belum ada karyawan berposisi DRAFTER yang aktif.</small>
+          <small className="text-muted">Belum ada karyawan aktif yang berperan sebagai drafter.</small>
         )}
       </div>
     </>
@@ -76,6 +130,8 @@ export default function TambahKaryawan({ employees = [], onSuccess, onCancel }) 
     password: "",
     admin_batch: "",
     drafter_batch: "",
+    is_drafter: false,
+    is_admin: false,
   };
 
   const [newEmployee, setNewEmployee] = useState(emptyForm);
@@ -126,6 +182,8 @@ export default function TambahKaryawan({ employees = [], onSuccess, onCancel }) 
           // admin & drafter hanya berlaku untuk PMCOW
           admin_batch: isPmcow ? newEmployee.admin_batch || null : null,
           drafter_batch: isPmcow ? newEmployee.drafter_batch || null : null,
+          is_drafter: newEmployee.employee_position === "ADMIN" && newEmployee.is_drafter,
+          is_admin: newEmployee.employee_position === "DRAFTER" && newEmployee.is_admin,
           is_active: true,
         },
       ]);
@@ -199,6 +257,8 @@ export default function TambahKaryawan({ employees = [], onSuccess, onCancel }) 
                 employee_position: e.target.value,
                 // pindah dari PMCOW -> kosongkan admin & drafter
                 ...(e.target.value === "PMCOW" ? {} : { admin_batch: "", drafter_batch: "" }),
+                ...(e.target.value === "ADMIN" ? {} : { is_drafter: false }),
+                ...(e.target.value === "DRAFTER" ? {} : { is_admin: false }),
               })
             }
             required
@@ -210,6 +270,20 @@ export default function TambahKaryawan({ employees = [], onSuccess, onCancel }) 
             ))}
           </select>
         </div>
+
+        {newEmployee.employee_position === "ADMIN" && (
+          <DrafterCheck
+            checked={newEmployee.is_drafter}
+            onChange={(v) => patch({ is_drafter: v })}
+          />
+        )}
+
+        {newEmployee.employee_position === "DRAFTER" && (
+          <AdminCheck
+            checked={newEmployee.is_admin}
+            onChange={(v) => patch({ is_admin: v })}
+          />
+        )}
 
         {isPmcow && (
           <RelasiPmcow
@@ -268,6 +342,8 @@ export function EditKaryawan({ employee, employees = [], onSuccess, onCancel }) 
     employee_position: POSITIONS.includes(currentPos) ? currentPos : employee.employee_position ?? "",
     admin_batch: employee.admin_batch ?? "",
     drafter_batch: employee.drafter_batch ?? "",
+    is_drafter: employee.is_drafter === true,
+    is_admin: employee.is_admin === true,
     is_active: employee.is_active !== false,
   });
   const [loading, setLoading] = useState(false);
@@ -276,14 +352,26 @@ export function EditKaryawan({ employee, employees = [], onSuccess, onCancel }) 
   const patch = (p) => setForm((prev) => ({ ...prev, ...p }));
   const isPmcow = form.employee_position === "PMCOW";
 
-  // berapa PMCOW aktif yang masih dipegang karyawan ini (kalau admin/drafter)
-  const held = employees.filter(
-    (e) =>
-      isActive(e) &&
-      e.no_batch !== employee.no_batch &&
-      ((currentPos === "ADMIN" && e.admin_batch === employee.no_batch) ||
-        (currentPos === "DRAFTER" && e.drafter_batch === employee.no_batch)),
+  // PMCOW aktif yang masih dipegang karyawan ini sebagai admin / drafter
+  const heldAdmin = employees.filter(
+    (e) => isActive(e) && e.no_batch !== employee.no_batch && e.admin_batch === employee.no_batch,
   ).length;
+  const heldDrafter = employees.filter(
+    (e) => isActive(e) && e.no_batch !== employee.no_batch && e.drafter_batch === employee.no_batch,
+  ).length;
+
+  const stillAdmin =
+    form.is_active &&
+    (form.employee_position === "ADMIN" ||
+      (form.employee_position === "DRAFTER" && form.is_admin));
+  const stillDrafter =
+    form.is_active &&
+    (form.employee_position === "DRAFTER" ||
+      (form.employee_position === "ADMIN" && form.is_drafter));
+
+  const warnings = [];
+  if (heldAdmin > 0 && !stillAdmin) warnings.push(`masih menjadi admin untuk ${heldAdmin} PMCOW aktif`);
+  if (heldDrafter > 0 && !stillDrafter) warnings.push(`masih menjadi drafter untuk ${heldDrafter} PMCOW aktif`);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -298,6 +386,8 @@ export function EditKaryawan({ employee, employees = [], onSuccess, onCancel }) 
           employee_position: form.employee_position,
           admin_batch: isPmcow ? form.admin_batch || null : null,
           drafter_batch: isPmcow ? form.drafter_batch || null : null,
+          is_drafter: form.employee_position === "ADMIN" && form.is_drafter,
+          is_admin: form.employee_position === "DRAFTER" && form.is_admin,
           is_active: form.is_active,
         })
         .eq("no_batch", employee.no_batch)
@@ -356,6 +446,8 @@ export function EditKaryawan({ employee, employees = [], onSuccess, onCancel }) 
               patch({
                 employee_position: e.target.value,
                 ...(e.target.value === "PMCOW" ? {} : { admin_batch: "", drafter_batch: "" }),
+                ...(e.target.value === "ADMIN" ? {} : { is_drafter: false }),
+                ...(e.target.value === "DRAFTER" ? {} : { is_admin: false }),
               })
             }
             required
@@ -370,6 +462,20 @@ export function EditKaryawan({ employee, employees = [], onSuccess, onCancel }) 
             ))}
           </select>
         </div>
+
+        {form.employee_position === "ADMIN" && (
+          <DrafterCheck
+            checked={form.is_drafter}
+            onChange={(v) => patch({ is_drafter: v })}
+          />
+        )}
+
+        {form.employee_position === "DRAFTER" && (
+          <AdminCheck
+            checked={form.is_admin}
+            onChange={(v) => patch({ is_admin: v })}
+          />
+        )}
 
         {isPmcow && (
           <RelasiPmcow
@@ -390,9 +496,9 @@ export function EditKaryawan({ employee, employees = [], onSuccess, onCancel }) 
             <option value="aktif">Aktif</option>
             <option value="nonaktif">Nonaktif</option>
           </select>
-          {!form.is_active && held > 0 && (
-            <small className="text-danger">
-              Karyawan ini masih memegang {held} PMCOW aktif. Ubah penugasan PMCOW tersebut setelah ini.
+          {warnings.length > 0 && (
+            <small className="text-danger d-block mt-1">
+              Karyawan ini {warnings.join(" dan ")}. Ubah penugasan PMCOW tersebut setelah ini.
             </small>
           )}
         </div>

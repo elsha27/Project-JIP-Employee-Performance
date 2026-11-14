@@ -8014,8 +8014,6 @@ section,
   }
 
 }
-<<<<<<< HEAD
-=======
 
 /* ===== Dashboard SPV (gaya Metis) — semua class berawalan sp- ===== */
 .sp-page { background: #f4f6f9; }
@@ -8345,4 +8343,4 @@ section,
 @media (max-width: 520px) {
   .sp-stats { grid-template-columns: 1fr; }
 }
->>>>>>> e461425 (logika performance 11/11/2026)
+

@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import DataTable, { toLocalDate, fmtDateTime } from "./SpvDataTable";
+import DataTable, {  } from "./SpvDataTable";
 import TambahKaryawan, { EditKaryawan } from "./TambahKaryawan";
 
 const badgeStyle = (active) => ({
@@ -28,7 +28,19 @@ export default function SpvKaryawan({ employees, onChanged }) {
     () => [
       { key: "no_batch", label: "No. batch", type: "text", get: (r) => r.no_batch ?? "" },
       { key: "employee_name", label: "Nama karyawan", type: "text", get: (r) => r.employee_name ?? "" },
-      { key: "employee_position", label: "Posisi", type: "select", get: (r) => r.employee_position ?? "" },
+      {
+        key: "employee_position",
+        label: "Posisi",
+        type: "select",
+        get: (r) => r.employee_position ?? "",
+        render: (r) => {
+          const pos = r.employee_position ?? "";
+          const up = String(pos).toUpperCase();
+          if (up === "ADMIN" && r.is_drafter === true) return `${pos} + Drafter`;
+          if (up === "DRAFTER" && r.is_admin === true) return `${pos} + Admin`;
+          return pos;
+        },
+      },
       { key: "admin", label: "Admin", type: "select", get: (r) => nameOf(r.admin_batch) },
       { key: "drafter", label: "Drafter", type: "select", get: (r) => nameOf(r.drafter_batch) },
       { key: "email", label: "Email", type: "text", get: (r) => r.email ?? "" },
@@ -42,14 +54,6 @@ export default function SpvKaryawan({ employees, onChanged }) {
           const active = r.is_active !== false;
           return <span style={badgeStyle(active)}>{active ? "Aktif" : "Nonaktif"}</span>;
         },
-      },
-      {
-        key: "created_at",
-        label: "Ditambahkan pada",
-        type: "date",
-        single: true,
-        get: (r) => toLocalDate(r.created_at),
-        render: (r) => fmtDateTime(r.created_at),
       },
       {
         key: "aksi",
