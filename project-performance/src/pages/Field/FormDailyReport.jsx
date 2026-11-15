@@ -34,6 +34,9 @@ const jointsOf = (s) =>
         ? Math.max(0, Number(s.jointEnd) - Number(s.jointStart) + 1)
         : 0;
 
+// Style inline agar tombol tidak tertutup elemen lain (override CSS)
+const clickableStyle = { position: 'relative', zIndex: 5, pointerEvents: 'auto', cursor: 'pointer' };
+
 function FieldDailyReport() {
     const [lead, setLead] = useState(null); // kepala tim (PMCoW) yang sedang login
     const [crewOptions, setCrewOptions] = useState([]); // karyawan dengan employee_position 'CREW'
@@ -261,9 +264,7 @@ function FieldDailyReport() {
             );
 
             // Simpan langsung ke tabel field_daily_reports tanpa proses absensi
-            const { error } = await supabase
-                .from('field_daily_reports')
-                .insert(rows);
+            const { error } = await supabase.from('field_daily_reports').insert(rows);
 
             if (error) throw error;
 
@@ -501,6 +502,7 @@ function FieldDailyReport() {
                                                 <button
                                                     type="button"
                                                     className="field-remove"
+                                                    style={clickableStyle}
                                                     onClick={() => removeSpk(i)}
                                                 >
                                                     Hapus SPK
@@ -536,7 +538,10 @@ function FieldDailyReport() {
                                             </label>
                                         </div>
 
-                                        <div className="field-segment-title">
+                                        <div
+                                            className="field-segment-title"
+                                            style={{ position: 'relative', zIndex: 4 }}
+                                        >
                                             <div>
                                                 <strong>Detail segment</strong>
                                                 <small>Masukkan data hasil untuk setiap segment.</small>
@@ -544,7 +549,12 @@ function FieldDailyReport() {
                                             <button
                                                 type="button"
                                                 className="field-button-secondary"
-                                                onClick={() => addSegment(i)}
+                                                style={clickableStyle}
+                                                onClick={(e) => {
+                                                    e.preventDefault();
+                                                    e.stopPropagation();
+                                                    addSegment(i);
+                                                }}
                                             >
                                                 ＋ Tambah segment
                                             </button>
@@ -563,6 +573,7 @@ function FieldDailyReport() {
                                                             <button
                                                                 type="button"
                                                                 className="field-remove"
+                                                                style={clickableStyle}
                                                                 onClick={() => removeSegment(i, j)}
                                                             >
                                                                 Hapus
@@ -580,7 +591,9 @@ function FieldDailyReport() {
                                                                 required
                                                                 disabled={!block.spkNo}
                                                             >
-                                                                <option value="">Pilih Segment</option>
+                                                                <option value="">
+                                                                    {block.spkNo ? 'Pilih Segment' : 'Pilih nomor SPK dulu'}
+                                                                </option>
                                                                 {segmentOptions.map((s) => (
                                                                     <option
                                                                         key={s.work_order}
@@ -626,7 +639,7 @@ function FieldDailyReport() {
                                                             <input
                                                                 value={segment.job}
                                                                 onChange={(e) => updateSegment(i, j, 'job', e.target.value)}
-                                                                placeholder="Contoh: 5.1"
+                                                                placeholder="Contoh: 51"
                                                             />
                                                         </label>
                                                         <label>

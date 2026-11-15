@@ -1,9 +1,11 @@
+
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import Header from "../../components/header";
 import Footer from "../../components/footer";
 import { supabase } from "../../lib/supabase";
 import "../../../public/assets/css/main.css";
+
 import SpvDashboardView from "./SpvDashboardView";
 import SpvDailyPanel from "./SpvDailyPanel";
 import SpvSpkSegment from "./SpvSpkSegment";
@@ -30,6 +32,7 @@ const getReportPrimaryKey = (report) =>
 
 function DashboardSPV() {
   const navigate = useNavigate();
+
   const [menu, setMenu] = useState(initialMenu);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -45,33 +48,36 @@ function DashboardSPV() {
     segments: [],
   });
 
+  // LOAD DATA
   useEffect(() => {
     let active = true;
 
     const load = async () => {
-      // loading penuh hanya saat pertama kali; refresh berjalan di latar belakang
       const [field, admin, emp, spk, seg] = await Promise.all([
         supabase
           .from("field_daily_reports")
           .select("*")
           .order("report_date", { ascending: false })
           .order("created_at", { ascending: false }),
+
         supabase
           .from("daily_report_admin")
           .select("*")
           .order("report_date", { ascending: false })
           .order("created_at", { ascending: false }),
-        // password sengaja tidak diambil
+
         supabase
           .from("employees")
           .select(
-            "no_batch, created_at, employee_name, employee_position, user_id, email, admin_batch, drafter_batch, is_drafter, is_admin, is_active",
+            "no_batch, created_at, employee_name, employee_position, user_id, email, admin_batch, drafter_batch, is_drafter, is_admin, is_active"
           )
           .order("employee_name", { ascending: true }),
+
         supabase
           .from("spk")
           .select("*")
           .order("spk_number", { ascending: true }),
+
         supabase
           .from("segments")
           .select("*")
@@ -87,6 +93,7 @@ function DashboardSPV() {
         spk.error && "SPK: " + spk.error.message,
         seg.error && "Segment: " + seg.error.message,
       ].filter(Boolean);
+
       setError(errs.join(" | "));
 
       setData({
@@ -96,18 +103,22 @@ function DashboardSPV() {
         spkRecords: spk.data ?? [],
         segments: seg.data ?? [],
       });
+
       setUpdatedAt(new Date().toISOString());
       setLoading(false);
     };
 
     load();
+
     return () => {
       active = false;
     };
   }, [refreshKey]);
 
+  // REFRESH
   const refresh = () => setRefreshKey((v) => v + 1);
 
+  // EMPLOYEE MAP
   const employeeMap = useMemo(
     () =>
       Object.fromEntries(
@@ -117,23 +128,25 @@ function DashboardSPV() {
             name: e.employee_name ?? "-",
             position: e.employee_position ?? "-",
           },
-        ]),
+        ])
       ),
-    [data.employees],
+    [data.employees]
   );
 
-  /* ---------- verifikasi / tolak laporan lapangan  ---------- */
+  // VERIFIKASI / TOLAK LAPORAN
   const onReportAction = async (report, action) => {
     const reportKey = getReportPrimaryKey(report);
+
     if (!reportKey) {
       setError(
-        "Data laporan tidak memiliki identifier yang valid untuk diubah.",
+        "Data laporan tidak memiliki identifier yang valid untuk diubah."
       );
       return;
     }
 
     const currentUser = await supabase.auth.getUser();
     const userId = currentUser?.data?.user?.id;
+
     if (!userId) {
       setError("Sesi supervisor tidak valid. Silakan login ulang.");
       return;
@@ -145,13 +158,18 @@ function DashboardSPV() {
         verified_by: userId,
         verified_at: new Date().toISOString(),
       },
-      reject: { status: "Ditolak", verified_by: null, verified_at: null },
+      reject: {
+        status: "Ditolak",
+        verified_by: null,
+        verified_at: null,
+      },
       revision: {
         status: "Menunggu verifikasi",
         verified_by: null,
         verified_at: null,
       },
     };
+
     const nextAction = actionMap[action];
     if (!nextAction) return;
 
@@ -161,14 +179,17 @@ function DashboardSPV() {
         : action === "reject"
           ? "Yakin ingin menolak laporan ini?"
           : "Yakin ingin mengembalikan laporan ini untuk revisi?";
+
     if (!window.confirm(confirmMessage)) return;
 
     setActioningId(reportKey);
+
     try {
       const { error: updateError } = await supabase
         .from("field_daily_reports")
         .update(nextAction)
         .eq("id", reportKey);
+
       if (updateError) throw updateError;
 
       refresh();
@@ -179,12 +200,14 @@ function DashboardSPV() {
     }
   };
 
+  // GANTI MENU
   const changeMenu = (key) => {
     setMenu(key);
     window.history.replaceState(null, "", `#${key}`);
     window.scrollTo({ top: 0 });
   };
 
+  // LOGOUT
   const handleLogout = async () => {
     await supabase.auth.signOut();
     navigate("/login", { replace: true });
@@ -199,7 +222,7 @@ function DashboardSPV() {
         <p></p>
 
         <div className="sp-shell">
-          {/* ===== SIDEBAR ===== */}
+          {/* SIDEBAR */}
           <aside className="sp-sidebar">
             <nav>
               {MENU.map((m) => (
@@ -218,6 +241,7 @@ function DashboardSPV() {
             </nav>
 
             <div className="sp-nav-label">AKUN</div>
+
             <button
               type="button"
               className="sp-nav-item"
@@ -228,14 +252,21 @@ function DashboardSPV() {
             </button>
           </aside>
 
-          {/* ===== KONTEN ===== */}
+          {/* KONTEN */}
           <section className="sp-content">
-            {error && <div className="sp-alert sp-alert-error">{error}</div>}
+            {error && (
+              <div className="sp-alert sp-alert-error">
+                {error}
+              </div>
+            )}
 
             {loading ? (
-              <div className="sp-card sp-loading">Memuat data...</div>
+              <div className="sp-card sp-loading">
+                Memuat data...
+              </div>
             ) : (
               <>
+                {/* DASHBOARD */}
                 {menu === "dashboard" && (
                   <SpvDashboardView
                     fieldReports={data.fieldReports}
@@ -247,6 +278,7 @@ function DashboardSPV() {
                   />
                 )}
 
+                {/* DAILY */}
                 {menu === "daily" && (
                   <SpvDailyPanel
                     adminRows={data.adminReports}
@@ -258,6 +290,7 @@ function DashboardSPV() {
                   />
                 )}
 
+                {/* SPK & SEGMENT */}
                 {menu === "spk" && (
                   <SpvSpkSegment
                     spkRecords={data.spkRecords}
@@ -266,8 +299,12 @@ function DashboardSPV() {
                   />
                 )}
 
+                {/* KARYAWAN */}
                 {menu === "karyawan" && (
-                  <SpvKaryawan employees={data.employees} onChanged={refresh} />
+                  <SpvKaryawan
+                    employees={data.employees}
+                    onChanged={refresh}
+                  />
                 )}
               </>
             )}

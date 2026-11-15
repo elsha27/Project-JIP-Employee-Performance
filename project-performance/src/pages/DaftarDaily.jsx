@@ -1,3 +1,4 @@
+
 import { useState, useEffect, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import Header from "../components/header";
@@ -40,8 +41,72 @@ const fmtDateTime = (ts) =>
 
 const hhmm = (t) => (t ? String(t).slice(0, 5) : "");
 
-// Normalisasi work_order agar angka dan teks bisa dicocokkan
-const normalizeWorkOrder = (value) => String(value ?? "").trim();
+const normalizeWorkOrder = (value) =>
+  String(value ?? "").trim();
+
+// =====================================================
+// FUNGSI FILTER
+// =====================================================
+
+const isEmptyFilter = (filter) => {
+  if (filter == null || filter === "") return true;
+
+  if (typeof filter === "object") {
+    return !filter.from && !filter.to;
+  }
+
+  return false;
+};
+
+const matches = (column, row, filter) => {
+  if (column.filter === false || isEmptyFilter(filter)) {
+    return true;
+  }
+
+  const value = column.get
+    ? column.get(row)
+    : row[column.key];
+
+  // Filter tanggal tunggal
+  if (column.single) {
+    return String(value ?? "") === String(filter);
+  }
+
+  // Filter rentang angka, tanggal, dan waktu
+  if (typeof filter === "object") {
+    const currentValue =
+      column.type === "number"
+        ? Number(value)
+        : String(value ?? "");
+
+    if (filter.from !== "") {
+      if (
+        column.type === "number"
+          ? currentValue < Number(filter.from)
+          : currentValue < filter.from
+      ) {
+        return false;
+      }
+    }
+
+    if (filter.to !== "") {
+      if (
+        column.type === "number"
+          ? currentValue > Number(filter.to)
+          : currentValue > filter.to
+      ) {
+        return false;
+      }
+    }
+
+    return true;
+  }
+
+  // Filter teks dan dropdown
+  return String(value ?? "")
+    .toLowerCase()
+    .includes(String(filter).toLowerCase());
+};
 
 // =====================================================
 // KOLOM DAILY ADMIN
@@ -52,7 +117,8 @@ const adminColumns = (batchMap) => [
     key: "employee_name",
     label: "Nama karyawan",
     type: "select",
-    get: (r) => batchMap[r.no_batch]?.employee_name ?? r.no_batch ?? "",
+    get: (r) =>
+      batchMap[r.no_batch]?.employee_name ?? r.no_batch ?? "",
   },
   {
     key: "report_date",
@@ -177,7 +243,10 @@ const fieldColumns = (batchMap, segmentMap) => [
     key: "batch_pmcow",
     label: "Nama PMCOW",
     type: "select",
-    get: (r) => batchMap[r.batch_pmcow]?.employee_name ?? r.batch_pmcow ?? "",
+    get: (r) =>
+      batchMap[r.batch_pmcow]?.employee_name ??
+      r.batch_pmcow ??
+      "",
   },
   {
     key: "permit_no",
@@ -203,8 +272,6 @@ const fieldColumns = (batchMap, segmentMap) => [
     type: "text",
     get: (r) => (r.area ?? "").trim(),
   },
-
-  // MENAMPILKAN NOMOR SEGMENT DAN DESKRIPSI
   {
     key: "segments",
     label: "Nomor Segment",
@@ -216,11 +283,13 @@ const fieldColumns = (batchMap, segmentMap) => [
       if (list.length === 0) return "-";
 
       return list
-        .map((s) => `Segment ${s.no_segment} - ${s.segment_desc ?? "-"}`)
+        .map(
+          (s) =>
+            `Segment ${s.no_segment} - ${s.segment_desc ?? "-"}`,
+        )
         .join("; ");
     },
   },
-
   {
     key: "work_type",
     label: "Jenis kerja",
@@ -231,12 +300,14 @@ const fieldColumns = (batchMap, segmentMap) => [
     key: "work_start",
     label: "Mulai",
     type: "time",
+    filter: false,
     get: (r) => hhmm(r.work_start),
   },
   {
     key: "work_end",
     label: "Selesai",
     type: "time",
+    filter: false,
     get: (r) => hhmm(r.work_end),
   },
   {
@@ -262,12 +333,14 @@ const fieldColumns = (batchMap, segmentMap) => [
     key: "total_length",
     label: "Total Panjang",
     type: "number",
-    get: (r) => (r.total_length == null ? "" : Number(r.total_length)),
+    get: (r) =>
+      r.total_length == null ? "" : Number(r.total_length),
   },
   {
     key: "notes",
     label: "Catatan",
     type: "text",
+    filter: false,
     get: (r) => r.notes ?? "",
   },
   {
@@ -287,64 +360,18 @@ const fieldColumns = (batchMap, segmentMap) => [
 ];
 
 // =====================================================
-// FILTER DAN SORTING
-// =====================================================
-
-const isEmptyFilter = (f) =>
-  f === undefined || f === "" || (typeof f === "object" && !f.from && !f.to);
-
-const matches = (col, row, f) => {
-  if (isEmptyFilter(f)) return true;
-
-  const v = col.get(row);
-
-  switch (col.type) {
-    case "text":
-      return String(v ?? "")
-        .toLowerCase()
-        .includes(f.toLowerCase());
-
-    case "select":
-      return String(v ?? "") === f;
-
-    case "number": {
-      if (v === "" || v == null) return false;
-
-      const n = Number(v);
-
-      if (f.from !== "" && f.from != null && n < Number(f.from)) return false;
-
-      if (f.to !== "" && f.to != null && n > Number(f.to)) return false;
-
-      return true;
-    }
-
-    case "date":
-    case "time": {
-      if (!v) return false;
-
-      if (col.single) return v === f;
-
-      if (f.from && v < f.from) return false;
-      if (f.to && v > f.to) return false;
-
-      return true;
-    }
-
-    default:
-      return true;
-  }
-};
-
-// =====================================================
 // KOMPONEN DATA TABLE
 // =====================================================
 
 function DataTable({ columns, rows, emptyText }) {
   const [filters, setFilters] = useState({});
-  const [sort, setSort] = useState({ key: null, dir: "asc" });
+  const [sort, setSort] = useState({
+    key: null,
+    dir: "asc",
+  });
   const [page, setPage] = useState(1);
 
+  // Pilihan dropdown filter
   const selectOptions = useMemo(() => {
     const out = {};
 
@@ -352,44 +379,65 @@ function DataTable({ columns, rows, emptyText }) {
       .filter((c) => c.type === "select")
       .forEach((c) => {
         out[c.key] = [
-          ...new Set(rows.map((r) => c.get(r)).filter((v) => v !== "")),
+          ...new Set(
+            rows
+              .map((r) => c.get(r))
+              .filter((v) => v !== "" && v != null),
+          ),
         ].sort();
       });
 
     return out;
   }, [columns, rows]);
 
+  // Filter dan sorting
   const filtered = useMemo(() => {
     let data = rows.filter((r) =>
-      columns.every((c) => matches(c, r, filters[c.key])),
+      columns.every((c) =>
+        matches(c, r, filters[c.key]),
+      ),
     );
 
     if (sort.key) {
       const col = columns.find((c) => c.key === sort.key);
-      const mult = sort.dir === "asc" ? 1 : -1;
 
-      data = [...data].sort((a, b) => {
-        const va = col.get(a);
-        const vb = col.get(b);
+      if (col) {
+        const mult = sort.dir === "asc" ? 1 : -1;
 
-        if (va === "" && vb === "") return 0;
-        if (va === "") return 1;
-        if (vb === "") return -1;
+        data = [...data].sort((a, b) => {
+          const va = col.get(a);
+          const vb = col.get(b);
 
-        if (col.type === "number") return (Number(va) - Number(vb)) * mult;
+          if (va === "" && vb === "") return 0;
+          if (va === "") return 1;
+          if (vb === "") return -1;
 
-        return (
-          String(va).localeCompare(String(vb), "id", {
-            numeric: true,
-          }) * mult
-        );
-      });
+          if (col.type === "number") {
+            return (
+              (Number(va) - Number(vb)) * mult
+            );
+          }
+
+          return (
+            String(va).localeCompare(
+              String(vb),
+              "id",
+              { numeric: true },
+            ) * mult
+          );
+        });
+      }
     }
 
     return data;
   }, [rows, columns, filters, sort]);
 
-  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  // Pagination
+  const totalPages = Math.max(
+    1,
+    Math.ceil(filtered.length / PAGE_SIZE),
+  );
+
   const current = Math.min(page, totalPages);
 
   const pageRows = filtered.slice(
@@ -397,10 +445,16 @@ function DataTable({ columns, rows, emptyText }) {
     current * PAGE_SIZE,
   );
 
-  const hasFilter = Object.values(filters).some((f) => !isEmptyFilter(f));
+  const hasFilter = Object.values(filters).some(
+    (f) => !isEmptyFilter(f),
+  );
 
   const setText = (key, value) => {
-    setFilters((f) => ({ ...f, [key]: value }));
+    setFilters((f) => ({
+      ...f,
+      [key]: value,
+    }));
+
     setPage(1);
   };
 
@@ -427,6 +481,7 @@ function DataTable({ columns, rows, emptyText }) {
           : { key: null, dir: "asc" },
     );
 
+  // Tampilan filter
   const renderFilter = (c) => {
     const f = filters[c.key];
 
@@ -437,7 +492,9 @@ function DataTable({ columns, rows, emptyText }) {
         <input
           type="date"
           value={f ?? ""}
-          onChange={(e) => setText(c.key, e.target.value)}
+          onChange={(e) =>
+            setText(c.key, e.target.value)
+          }
         />
       );
     }
@@ -449,7 +506,9 @@ function DataTable({ columns, rows, emptyText }) {
             type="text"
             placeholder="Cari..."
             value={f ?? ""}
-            onChange={(e) => setText(c.key, e.target.value)}
+            onChange={(e) =>
+              setText(c.key, e.target.value)
+            }
           />
         );
 
@@ -457,13 +516,16 @@ function DataTable({ columns, rows, emptyText }) {
         return (
           <select
             value={f ?? ""}
-            onChange={(e) => setText(c.key, e.target.value)}
+            onChange={(e) =>
+              setText(c.key, e.target.value)
+            }
           >
             <option value="">Semua</option>
 
-            {(c.key === "overtime"
-              ? ["Ya", "Tidak"]
-              : (selectOptions[c.key] ?? [])
+            {(
+              c.key === "overtime"
+                ? ["Ya", "Tidak"]
+                : (selectOptions[c.key] ?? [])
             ).map((o) => (
               <option key={o} value={o}>
                 {o}
@@ -479,14 +541,18 @@ function DataTable({ columns, rows, emptyText }) {
               type="number"
               placeholder="Min"
               value={f?.from ?? ""}
-              onChange={(e) => setRange(c.key, "from", e.target.value)}
+              onChange={(e) =>
+                setRange(c.key, "from", e.target.value)
+              }
             />
 
             <input
               type="number"
               placeholder="Maks"
               value={f?.to ?? ""}
-              onChange={(e) => setRange(c.key, "to", e.target.value)}
+              onChange={(e) =>
+                setRange(c.key, "to", e.target.value)
+              }
             />
           </div>
         );
@@ -499,14 +565,18 @@ function DataTable({ columns, rows, emptyText }) {
               type={c.type}
               title="Dari"
               value={f?.from ?? ""}
-              onChange={(e) => setRange(c.key, "from", e.target.value)}
+              onChange={(e) =>
+                setRange(c.key, "from", e.target.value)
+              }
             />
 
             <input
               type={c.type}
               title="Sampai"
               value={f?.to ?? ""}
-              onChange={(e) => setRange(c.key, "to", e.target.value)}
+              onChange={(e) =>
+                setRange(c.key, "to", e.target.value)
+              }
             />
           </div>
         );
@@ -566,7 +636,9 @@ function DataTable({ columns, rows, emptyText }) {
               <th />
 
               {columns.map((c) => (
-                <th key={c.key}>{renderFilter(c)}</th>
+                <th key={c.key}>
+                  {renderFilter(c)}
+                </th>
               ))}
             </tr>
           </thead>
@@ -574,7 +646,10 @@ function DataTable({ columns, rows, emptyText }) {
           <tbody>
             {pageRows.length === 0 ? (
               <tr>
-                <td colSpan={columns.length + 1} className="dl-empty">
+                <td
+                  colSpan={columns.length + 1}
+                  className="dl-empty"
+                >
                   {rows.length === 0
                     ? emptyText
                     : "Tidak ada data yang cocok dengan filter."}
@@ -582,16 +657,28 @@ function DataTable({ columns, rows, emptyText }) {
               </tr>
             ) : (
               pageRows.map((r, idx) => (
-                <tr key={r.daily_admin_id ?? r.id ?? idx}>
+                <tr
+                  key={
+                    r.daily_admin_id ??
+                    r.id ??
+                    idx
+                  }
+                >
                   <td className="dl-no">
-                    {(current - 1) * PAGE_SIZE + idx + 1}
+                    {(current - 1) * PAGE_SIZE +
+                      idx +
+                      1}
                   </td>
 
                   {columns.map((c) => {
-                    const v = c.render ? c.render(r) : c.get(r);
+                    const v = c.render
+                      ? c.render(r)
+                      : c.get(r);
 
                     return (
-                      <td key={c.key}>{v === "" || v == null ? "-" : v}</td>
+                      <td key={c.key}>
+                        {v === "" || v == null ? "-" : v}
+                      </td>
                     );
                   })}
                 </tr>
@@ -656,32 +743,53 @@ function DaftarDaily() {
       setError("");
 
       try {
-        const [adm, fld, emp, seg] = await Promise.all([
-          supabase
-            .from("daily_report_admin")
-            .select("*")
-            .order("report_date", { ascending: false })
-            .order("created_at", { ascending: false }),
+        const [adm, fld, emp, seg] =
+          await Promise.all([
+            supabase
+              .from("daily_report_admin")
+              .select("*")
+              .order("report_date", {
+                ascending: false,
+              })
+              .order("created_at", {
+                ascending: false,
+              }),
 
-          supabase
-            .from("field_daily_reports")
-            .select("*")
-            .order("report_date", { ascending: false })
-            .order("created_at", { ascending: false }),
+            supabase
+              .from("field_daily_reports")
+              .select("*")
+              .order("report_date", {
+                ascending: false,
+              })
+              .order("created_at", {
+                ascending: false,
+              }),
 
-          supabase.from("employees").select("no_batch, employee_name, user_id"),
+            supabase
+              .from("employees")
+              .select(
+                "no_batch, employee_name, user_id",
+              ),
 
-          supabase
-            .from("segments")
-            .select("work_order, no_segment, segment_desc")
-            .order("no_segment", { ascending: true }),
-        ]);
+            supabase
+              .from("segments")
+              .select(
+                "work_order, no_segment, segment_desc",
+              )
+              .order("no_segment", {
+                ascending: true,
+              }),
+          ]);
 
         const errs = [
-          adm.error && "Daily admin: " + adm.error.message,
-          fld.error && "Daily lapangan: " + fld.error.message,
-          emp.error && "Karyawan: " + emp.error.message,
-          seg.error && "Segment: " + seg.error.message,
+          adm.error &&
+            "Daily admin: " + adm.error.message,
+          fld.error &&
+            "Daily lapangan: " + fld.error.message,
+          emp.error &&
+            "Karyawan: " + emp.error.message,
+          seg.error &&
+            "Segment: " + seg.error.message,
         ].filter(Boolean);
 
         if (errs.length > 0) {
@@ -696,30 +804,49 @@ function DaftarDaily() {
         console.log("DATA SEGMENTS:", seg.data);
         console.log("DATA FIELD REPORTS:", fld.data);
 
-        // Mengambil posisi user yang sedang login
+        // Mengambil posisi user login
         const {
           data: { user },
         } = await supabase.auth.getUser();
 
         if (user) {
-          const { data: me, error: meError } = await supabase
+          const {
+            data: me,
+            error: meError,
+          } = await supabase
             .from("employees")
             .select("employee_position")
             .eq("user_id", user.id)
             .maybeSingle();
 
           if (meError) {
-            console.error("Gagal mengambil posisi:", meError);
+            console.error(
+              "Gagal mengambil posisi:",
+              meError,
+            );
           }
 
-          const pos = normalizePosition(me?.employee_position);
+          const pos = normalizePosition(
+            me?.employee_position,
+          );
 
           setPosition(pos);
-          setTab(pos === "pmcow" ? "lapangan" : "admin");
+          setTab(
+            pos === "pmcow"
+              ? "lapangan"
+              : "admin",
+          );
         }
       } catch (err) {
-        console.error("Gagal memuat daftar daily:", err);
-        setError(err.message || "Terjadi kesalahan saat memuat data.");
+        console.error(
+          "Gagal memuat daftar daily:",
+          err,
+        );
+
+        setError(
+          err.message ||
+            "Terjadi kesalahan saat memuat data.",
+        );
       } finally {
         setLoading(false);
       }
@@ -733,7 +860,10 @@ function DaftarDaily() {
   // ===================================================
 
   const batchMap = useMemo(
-    () => Object.fromEntries(employees.map((e) => [e.no_batch, e])),
+    () =>
+      Object.fromEntries(
+        employees.map((e) => [e.no_batch, e]),
+      ),
     [employees],
   );
 
@@ -745,7 +875,9 @@ function DaftarDaily() {
     const map = {};
 
     segments.forEach((segment) => {
-      const key = normalizeWorkOrder(segment.work_order);
+      const key = normalizeWorkOrder(
+        segment.work_order,
+      );
 
       if (!key) return;
 
@@ -759,9 +891,12 @@ function DaftarDaily() {
       });
     });
 
-    // Urutkan nomor segment
     Object.keys(map).forEach((key) => {
-      map[key].sort((a, b) => Number(a.no_segment) - Number(b.no_segment));
+      map[key].sort(
+        (a, b) =>
+          Number(a.no_segment) -
+          Number(b.no_segment),
+      );
     });
 
     console.log("SEGMENT MAP:", map);
@@ -773,7 +908,10 @@ function DaftarDaily() {
   // MEMBUAT KOLOM
   // ===================================================
 
-  const adminCols = useMemo(() => adminColumns(batchMap), [batchMap]);
+  const adminCols = useMemo(
+    () => adminColumns(batchMap),
+    [batchMap],
+  );
 
   const fieldCols = useMemo(
     () => fieldColumns(batchMap, segmentMap),
@@ -786,7 +924,10 @@ function DaftarDaily() {
 
   const handleLogout = async () => {
     await supabase.auth.signOut();
-    navigate("/login", { replace: true });
+
+    navigate("/login", {
+      replace: true,
+    });
   };
 
   const isAdmin = tab === "admin";
@@ -814,7 +955,9 @@ function DaftarDaily() {
                 <button
                   type="button"
                   className="df-btn-primary"
-                  onClick={() => navigate(formTarget.path)}
+                  onClick={() =>
+                    navigate(formTarget.path)
+                  }
                 >
                   {formTarget.label}
                 </button>
@@ -827,37 +970,60 @@ function DaftarDaily() {
                 className="df-btn-logout"
                 onClick={handleLogout}
               >
-                <i className="bi bi-box-arrow-right" /> Logout
+                <i className="bi bi-box-arrow-right" />{" "}
+                Logout
               </button>
             </div>
 
-            <div className="dl-tabs" role="tablist">
+            <div
+              className="dl-tabs"
+              role="tablist"
+            >
               <button
                 type="button"
                 role="tab"
                 aria-selected={isAdmin}
-                className={isAdmin ? "dl-tab active" : "dl-tab"}
+                className={
+                  isAdmin
+                    ? "dl-tab active"
+                    : "dl-tab"
+                }
                 onClick={() => setTab("admin")}
               >
-                Daily Admin <span className="dl-count">{adminRows.length}</span>
+                Daily Admin{" "}
+                <span className="dl-count">
+                  {adminRows.length}
+                </span>
               </button>
 
               <button
                 type="button"
                 role="tab"
                 aria-selected={!isAdmin}
-                className={!isAdmin ? "dl-tab active" : "dl-tab"}
+                className={
+                  !isAdmin
+                    ? "dl-tab active"
+                    : "dl-tab"
+                }
                 onClick={() => setTab("lapangan")}
               >
                 Daily Lapangan{" "}
-                <span className="dl-count">{fieldRows.length}</span>
+                <span className="dl-count">
+                  {fieldRows.length}
+                </span>
               </button>
             </div>
 
-            {error && <div className="df-alert df-alert-error">{error}</div>}
+            {error && (
+              <div className="df-alert df-alert-error">
+                {error}
+              </div>
+            )}
 
             {loading ? (
-              <p className="dl-loading">Memuat data...</p>
+              <p className="dl-loading">
+                Memuat data...
+              </p>
             ) : isAdmin ? (
               <DataTable
                 key="admin"

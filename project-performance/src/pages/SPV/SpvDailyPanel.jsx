@@ -105,11 +105,13 @@ const adminColumns = (batchMap) => [
   },
 ];
 
+
 const fieldColumns = (batchMap, segmentMap) => [
   {
     key: "report_date",
     label: "Tanggal",
     type: "date",
+    single: true,
     get: (r) => r.report_date ?? "",
     render: (r) => fmtDate(r.report_date),
   },
@@ -132,7 +134,10 @@ const fieldColumns = (batchMap, segmentMap) => [
     key: "batch_pmcow",
     label: "Nama PMCOW",
     type: "select",
-    get: (r) => batchMap[r.batch_pmcow]?.employee_name ?? r.batch_pmcow ?? "",
+    get: (r) =>
+      batchMap[r.batch_pmcow]?.employee_name ??
+      r.batch_pmcow ??
+      "",
   },
   {
     key: "permit_no",
@@ -163,11 +168,16 @@ const fieldColumns = (batchMap, segmentMap) => [
     label: "Nomor Segment",
     type: "text",
     get: (r) => {
-      const list = segmentMap[String(r.work_order)] ?? [];
+      const list = segmentMap[String(r.work_order ?? "").trim()] ?? [];
 
-      if (list.length === 0) return "";
+      if (list.length === 0) return "-";
 
-      return list.map((s) => s.segment_desc ?? "-").join("; ");
+      return list
+        .map(
+          (s) =>
+            `Segment ${s.no_segment} - ${s.segment_desc ?? "-"}`
+        )
+        .join("; ");
     },
   },
   {
@@ -180,12 +190,14 @@ const fieldColumns = (batchMap, segmentMap) => [
     key: "work_start",
     label: "Mulai",
     type: "time",
+    filter: false,
     get: (r) => hhmm(r.work_start),
   },
   {
     key: "work_end",
     label: "Selesai",
     type: "time",
+    filter: false,
     get: (r) => hhmm(r.work_end),
   },
   {
@@ -203,20 +215,22 @@ const fieldColumns = (batchMap, segmentMap) => [
   },
   {
     key: "total_joints",
-    label: "Total joint",
+    label: "Total Joint",
     type: "number",
-    get: (r) => r.total_joints ?? "",
+    get: (r) => r.total_joints ?? 0,
   },
   {
     key: "total_length",
-    label: "Total panjang",
+    label: "Total Panjang",
     type: "number",
-    get: (r) => (r.total_length == null ? "" : Number(r.total_length)),
+    get: (r) =>
+      r.total_length == null ? "" : Number(r.total_length),
   },
   {
     key: "notes",
     label: "Catatan",
     type: "text",
+    filter: false,
     get: (r) => r.notes ?? "",
   },
   {
@@ -234,6 +248,7 @@ const fieldColumns = (batchMap, segmentMap) => [
     render: (r) => fmtDateTime(r.created_at),
   },
 ];
+
 
 export default function SpvDailyPanel({
   adminRows = [],
