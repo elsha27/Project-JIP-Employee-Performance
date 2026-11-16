@@ -1,4 +1,3 @@
-
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import Header from "../../components/header";
@@ -10,6 +9,12 @@ import SpvDashboardView from "./SpvDashboardView";
 import SpvDailyPanel from "./SpvDailyPanel";
 import SpvSpkSegment from "./SpvSpkSegment";
 import SpvKaryawan from "./SpvKaryawan";
+
+// IMPORT PERHITUNGAN PERFORMANCE
+import {
+  computeFieldPerformance,
+  calculateCumulativePerformance,
+} from "../../lib/PerformanceField";
 
 const MENU = [
   { key: "dashboard", label: "Dashboard", icon: "bi-speedometer2" },
@@ -48,11 +53,14 @@ function DashboardSPV() {
     segments: [],
   });
 
-  // LOAD DATA
+  /* ---------------- LOAD DATA ---------------- */
+
   useEffect(() => {
     let active = true;
 
     const load = async () => {
+      setLoading(true);
+
       const [field, admin, emp, spk, seg] = await Promise.all([
         supabase
           .from("field_daily_reports")
@@ -115,10 +123,12 @@ function DashboardSPV() {
     };
   }, [refreshKey]);
 
-  // REFRESH
+  /* ---------------- REFRESH ---------------- */
+
   const refresh = () => setRefreshKey((v) => v + 1);
 
-  // EMPLOYEE MAP
+  /* ---------------- EMPLOYEE MAP ---------------- */
+
   const employeeMap = useMemo(
     () =>
       Object.fromEntries(
@@ -133,7 +143,25 @@ function DashboardSPV() {
     [data.employees]
   );
 
-  // VERIFIKASI / TOLAK LAPORAN
+  /* ---------------- PERFORMANCE BULANAN ---------------- */
+
+  const monthlyPerformance = useMemo(() => {
+    return computeFieldPerformance({
+      fieldReports: data.fieldReports.filter(
+        (report) => report.status === "Terverifikasi"
+      ),
+      employees: data.employees,
+    });
+  }, [data.fieldReports, data.employees]);
+
+  /* ---------------- PERFORMANCE KUMULATIF ---------------- */
+
+  const cumulativePerformance = useMemo(() => {
+    return calculateCumulativePerformance(monthlyPerformance);
+  }, [monthlyPerformance]);
+
+  /* ---------------- VERIFIKASI / TOLAK LAPORAN ---------------- */
+
   const onReportAction = async (report, action) => {
     const reportKey = getReportPrimaryKey(report);
 
@@ -183,6 +211,7 @@ function DashboardSPV() {
     if (!window.confirm(confirmMessage)) return;
 
     setActioningId(reportKey);
+    setError("");
 
     try {
       const { error: updateError } = await supabase
@@ -200,18 +229,22 @@ function DashboardSPV() {
     }
   };
 
-  // GANTI MENU
+  /* ---------------- GANTI MENU ---------------- */
+
   const changeMenu = (key) => {
     setMenu(key);
     window.history.replaceState(null, "", `#${key}`);
     window.scrollTo({ top: 0 });
   };
 
-  // LOGOUT
+  /* ---------------- LOGOUT ---------------- */
+
   const handleLogout = async () => {
     await supabase.auth.signOut();
     navigate("/login", { replace: true });
   };
+
+  /* ---------------- TAMPILAN ---------------- */
 
   return (
     <div className="appointment-page df-page sp-page">
@@ -273,6 +306,8 @@ function DashboardSPV() {
                     adminReports={data.adminReports}
                     employees={data.employees}
                     employeeMap={employeeMap}
+                    monthlyPerformance={monthlyPerformance}
+                    cumulativePerformance={cumulativePerformance}
                     updatedAt={updatedAt}
                     onRefresh={refresh}
                   />

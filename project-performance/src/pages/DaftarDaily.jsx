@@ -1,4 +1,3 @@
-
 import { useState, useEffect, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import Header from "../components/header";
@@ -9,6 +8,7 @@ import "../../public/assets/css/main.css";
 const FORM_BY_POSITION = {
   admin: { path: "/formDailyOffice", label: "+ Input Daily Admin" },
   pmcow: { path: "/formDailyTeknisi", label: "+ Input Daily Lapangan" },
+  drafter: { path: "/formDailyOffice", label: "+ Input Daily Drafter" },
 };
 
 const normalizePosition = (v) =>

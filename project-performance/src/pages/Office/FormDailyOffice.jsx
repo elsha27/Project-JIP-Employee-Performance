@@ -3,7 +3,7 @@ import { useNavigate } from "react-router-dom";
 import Header from "../../components/header";
 import Footer from "../../components/footer";
 import { supabase } from "../../lib/supabase";
-import { calculateAndSaveAdminPerformance } from "../../lib/adminPerformance";
+import { calculateAndSavePerformance } from "../../lib/stagePerformance";
 import "../../../public/assets/css/main.css";
 
 const STATUS_LIST = ["Finish", "Continue", "Partial", "Revisi"];
@@ -19,6 +19,7 @@ const emptySegment = () => ({
   status: "",
   jointDari: "",
   jointSampai: "",
+  progress: "",
   catatan: "",
   kendala: "tidak", // "ya" | "tidak" -> kendala dari lapangan
   kendalaKet: "",
@@ -31,73 +32,8 @@ const emptyKegiatan = () => ({ kategori: "", keterangan: "" });
 
 const pad = (n) => String(n + 1).padStart(2, "0");
 
-// Kunci pencocokan admin <-> lapangan: SPK + work order.
+// kunci pencocokan admin <-> lapangan: SPK + work order
 const fieldKey = (spk, wo) => `${spk}|${wo}`;
-
-// Gabungkan rentang joint lapangan agar joint yang tercatat berulang
-// tidak dihitung dua kali. Contoh: 1-30 dan 20-67 menjadi 1-67.
-const buildJointRanges = (rows) => {
-  const grouped = {};
-
-  (rows ?? []).forEach((row) => {
-    if (row.spk_no == null || row.work_order == null) return;
-    if (row.start_joint == null || row.end_joint == null) return;
-
-    const start = Number(row.start_joint);
-    const end = Number(row.end_joint);
-    if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return;
-
-    const key = fieldKey(row.spk_no, row.work_order);
-    if (!grouped[key]) grouped[key] = [];
-    grouped[key].push([start, end]);
-  });
-
-  const result = {};
-  Object.entries(grouped).forEach(([key, ranges]) => {
-    const sorted = ranges.sort((a, b) => a[0] - b[0]);
-    const merged = [];
-
-    sorted.forEach(([start, end]) => {
-      const last = merged[merged.length - 1];
-      if (!last || start > last[1] + 1) {
-        merged.push([start, end]);
-      } else {
-        last[1] = Math.max(last[1], end);
-      }
-    });
-
-    result[key] = merged;
-  });
-
-  return result;
-};
-
-const countJoints = (ranges) =>
-  (ranges ?? []).reduce((total, [start, end]) => total + end - start + 1, 0);
-
-const maxJoint = (ranges) =>
-  ranges?.length ? Math.max(...ranges.map((range) => range[1])) : undefined;
-
-// Menghitung jumlah joint pada rentang admin yang benar-benar tercatat
-// di laporan lapangan, lalu dibandingkan dengan total joint unik segment.
-const calculateProgress = (ranges, startValue, endValue) => {
-  if (!ranges?.length || startValue === "" || endValue === "") return "";
-
-  const start = Number(startValue);
-  const end = Number(endValue);
-  if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return "";
-
-  const total = countJoints(ranges);
-  if (!total) return "";
-
-  const completed = ranges.reduce((sum, [rangeStart, rangeEnd]) => {
-    const overlapStart = Math.max(start, rangeStart);
-    const overlapEnd = Math.min(end, rangeEnd);
-    return sum + Math.max(0, overlapEnd - overlapStart + 1);
-  }, 0);
-
-  return ((completed / total) * 100).toFixed(2);
-};
 
 function FormDailyOffice() {
   const [header, setHeader] = useState({
@@ -112,8 +48,12 @@ function FormDailyOffice() {
   const [employeeNoBatch, setEmployeeNoBatch] = useState("");
   const [spkList, setSpkList] = useState([]);
   const [segmentList, setSegmentList] = useState([]);
-  // Rentang joint unik yang sudah tercatat di lapangan per (SPK + work order)
+  // total joint yang sudah diinput lapangan per (SPK + work order)
   const [fieldJoints, setFieldJoints] = useState({});
+  // peran yang dimiliki user: ADMIN dan/atau DRAFTER
+  // (diambil dari employee_position; dipakai untuk menghitung performance)
+  const [myRoles, setMyRoles] = useState(["ADMIN"]);
+  const [reportRole, setReportRole] = useState("ADMIN");
 
   useEffect(() => {
     const fetchData = async () => {
@@ -140,17 +80,21 @@ function FormDailyOffice() {
         setSegmentList(segmentData ?? []);
       }
 
-      // Ambil rentang joint dari laporan lapangan.
-      // start_joint dan end_joint dipakai agar rentang yang berulang
-      // tidak menyebabkan total joint segment terhitung ganda.
+      // Mengambil joint yang sudah diinput lapangan (batas untuk admin)
       const { data: fieldData, error: fieldError } = await supabase
         .from("field_daily_reports")
-        .select("spk_no, work_order, start_joint, end_joint");
+        .select("spk_no, work_order, total_joints");
 
       if (fieldError) {
         console.error("Gagal mengambil data lapangan:", fieldError.message);
       } else {
-        setFieldJoints(buildJointRanges(fieldData));
+        const map = {};
+        (fieldData ?? []).forEach((r) => {
+          if (!r.spk_no || !r.work_order) return;
+          const k = fieldKey(r.spk_no, r.work_order);
+          map[k] = (map[k] ?? 0) + (Number(r.total_joints) || 0);
+        });
+        setFieldJoints(map);
       }
 
       // Mengambil data karyawan yang sedang login
@@ -161,7 +105,7 @@ function FormDailyOffice() {
       if (user) {
         const { data: emp, error: empError } = await supabase
           .from("employees")
-          .select("no_batch, employee_name, employee_position")
+          .select("no_batch, employee_name, employee_position, is_drafter, is_admin")
           .eq("user_id", user.id)
           .maybeSingle();
 
@@ -169,6 +113,16 @@ function FormDailyOffice() {
           console.error("Gagal mengambil data karyawan:", empError.message);
         } else if (emp) {
           setEmployeeNoBatch(emp.no_batch);
+
+          // peran: posisi utama + peran tambahan (admin yang juga drafter, atau sebaliknya)
+          const pos = String(emp.employee_position ?? "").trim().toUpperCase();
+          const roles = [];
+          if (pos === "ADMIN" || emp.is_admin === true) roles.push("ADMIN");
+          if (pos === "DRAFTER" || emp.is_drafter === true) roles.push("DRAFTER");
+          const finalRoles = roles.length ? roles : ["ADMIN"];
+          setMyRoles(finalRoles);
+          // posisi utama jadi pilihan awal
+          setReportRole(finalRoles.includes(pos) ? pos : finalRoles[0]);
           setHeader((h) => ({
             ...h,
             nama: emp.employee_name,
@@ -232,16 +186,11 @@ function FormDailyOffice() {
     // pilih segment -> rentang joint dari lapangan langsung ditampilkan
     // (admin boleh menguranginya, tidak boleh melebihinya)
     if (name === "segmentId") {
-      const ranges = value
-        ? fieldJoints[fieldKey(spkBlocks[i].spkId, value)]
-        : undefined;
-      const firstJoint = ranges?.length ? String(ranges[0][0]) : "";
-      const lastJoint = ranges?.length ? String(maxJoint(ranges)) : "";
-
+      const max = value ? fieldJoints[fieldKey(spkBlocks[i].spkId, value)] : undefined;
       patchSegment(i, j, {
         segmentId: value,
-        jointDari: firstJoint,
-        jointSampai: lastJoint,
+        jointDari: max ? "1" : "",
+        jointSampai: max ? String(max) : "",
       });
       return;
     }
@@ -285,29 +234,23 @@ function FormDailyOffice() {
     }
     for (const b of spkBlocks) {
       for (const s of b.segments) {
-        const ranges = fieldJoints[fieldKey(b.spkId, s.segmentId)];
+        const max = fieldJoints[fieldKey(b.spkId, s.segmentId)];
 
-        if (!ranges?.length) {
-          return "Segment yang dipilih belum memiliki rentang joint dari laporan lapangan.";
+        if (max === undefined) {
+          return "Segment yang dipilih belum diinput oleh lapangan.";
         }
-        if (!s.jointDari || !s.jointSampai) {
-          return "Isi joint awal dan joint akhir agar progress dapat dihitung otomatis.";
-        }
-        if (Number(s.jointSampai) < Number(s.jointDari)) {
+        if (
+          s.jointDari &&
+          s.jointSampai &&
+          Number(s.jointSampai) < Number(s.jointDari)
+        ) {
           return "Joint akhir tidak boleh lebih kecil dari joint awal.";
         }
-
-        const start = Number(s.jointDari);
-        const end = Number(s.jointSampai);
-        const covered = ranges.reduce((sum, [rangeStart, rangeEnd]) => {
-          const overlapStart = Math.max(start, rangeStart);
-          const overlapEnd = Math.min(end, rangeEnd);
-          return sum + Math.max(0, overlapEnd - overlapStart + 1);
-        }, 0);
-        const requestedCount = end - start + 1;
-
-        if (covered !== requestedCount) {
-          return "Rentang joint admin harus berada dalam rentang joint yang sudah diinput lapangan.";
+        if (
+          (s.jointDari && Number(s.jointDari) > max) ||
+          (s.jointSampai && Number(s.jointSampai) > max)
+        ) {
+          return `Joint melebihi data lapangan (maksimal ${max}).`;
         }
         if (s.kendala === "ya" && !s.kendalaKet.trim()) {
           return "Isi keterangan kendala lapangan.";
@@ -343,14 +286,7 @@ function FormDailyOffice() {
         end_joint: s.jointSampai === "" ? null : Number(s.jointSampai),
         notes_report: s.catatan || null,
         status_report: s.status,
-        progress: (() => {
-          const calculated = calculateProgress(
-            fieldJoints[fieldKey(b.spkId, s.segmentId)],
-            s.jointDari,
-            s.jointSampai,
-          );
-          return calculated === "" ? null : Number(calculated);
-        })(),
+        progress: s.progress === "" ? null : Number(s.progress),
         other_activities: null,
         notes_other_activities: null,
         field_obstacle: s.kendala === "ya",
@@ -388,10 +324,23 @@ function FormDailyOffice() {
 
       if (insertError) throw insertError;
 
-      // Hitung & simpan performance admin (riwayat; yang terbaru = nilai saat ini).
-      // Kalau gagal, daily tetap tersimpan.
+      // 2. Catat absen otomatis ke tabel attendance
+      const { error: attError } = await supabase.from("attendance").upsert(
+        {
+          no_batch: employeeNoBatch,
+          attendance_date: header.tanggal,
+          status: "Hadir",
+        },
+        { onConflict: "no_batch,attendance_date", ignoreDuplicates: true }
+      );
+
+      if (attError) throw attError;
+
+      // 3. Hitung & simpan performance (riwayat; yang terbaru = nilai saat ini).
+      //    Peran (ADMIN/DRAFTER) dari employee_position.
+      //    Kalau gagal, daily tetap tersimpan.
       try {
-        await calculateAndSaveAdminPerformance(employeeNoBatch, header.tanggal);
+        await calculateAndSavePerformance(employeeNoBatch, reportRole, header.tanggal);
       } catch (perfErr) {
         console.error("Gagal menghitung performance:", perfErr);
       }
@@ -468,6 +417,7 @@ function FormDailyOffice() {
                   />
                 </label>
               </div>
+
 
               {/* Baris 2: tanggal, jam mulai, jam selesai */}
               <div className="df-grid df-grid-3">
@@ -572,17 +522,10 @@ function FormDailyOffice() {
                     </div>
 
                     {block.segments.map((seg, j) => {
-                      // Rentang joint unik yang sudah diinput lapangan.
-                      const fieldRanges = seg.segmentId
+                      // joint maksimal sesuai input lapangan (undefined = lapangan belum input)
+                      const fieldMax = seg.segmentId
                         ? fieldJoints[fieldKey(block.spkId, seg.segmentId)]
                         : undefined;
-                      const fieldMax = maxJoint(fieldRanges);
-                      const fieldTotal = countJoints(fieldRanges);
-                      const progressValue = calculateProgress(
-                        fieldRanges,
-                        seg.jointDari,
-                        seg.jointSampai,
-                      );
 
                       return (
                         <div className="df-segment" key={j}>
@@ -633,9 +576,9 @@ function FormDailyOffice() {
                                     opacity: 0.75,
                                   }}
                                 >
-                                  {!fieldRanges?.length
-                                    ? "Lapangan belum menginput rentang joint untuk segment ini."
-                                    : `Rentang joint lapangan: ${fieldRanges.map(([a, b]) => `${a}-${b}`).join(", ")} | Total joint unik: ${fieldTotal}.`}
+                                  {fieldMax === undefined
+                                    ? "Lapangan belum menginput segment ini."
+                                    : `Joint dari lapangan: 1 - ${fieldMax} (boleh dikurangi, tidak boleh melebihi).`}
                                 </small>
                               )}
                             </label>
@@ -660,21 +603,16 @@ function FormDailyOffice() {
                             </label>
 
                             <label className="df-field">
-                              <span>Progress % (otomatis)</span>
+                              <span>Progress % (opsional)</span>
                               <input
                                 type="number"
-                                placeholder="Dihitung dari rentang joint"
+                                name="progress"
+                                placeholder="0 - 100"
                                 min="0"
                                 max="100"
-                                step="0.01"
-                                value={progressValue}
-                                readOnly
+                                value={seg.progress}
+                                onChange={(e) => updateSegment(i, j, e)}
                               />
-                              <small style={{ display: "block", marginTop: 4, opacity: 0.75 }}>
-                                {progressValue === ""
-                                  ? "Isi joint awal dan joint akhir untuk menghitung progress."
-                                  : `${progressValue}% dari ${fieldTotal} joint segment.`}
-                              </small>
                             </label>
 
                             <label className="df-field">

@@ -1,4 +1,3 @@
-
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { calculateFieldPerformance } from "../../lib/PerformanceField";
 
@@ -19,12 +18,18 @@ const num = (value, digits = 2) =>
 
 /* ---------------- KOMPONEN ---------------- */
 
-function FieldPerformance({ employeeMap = {}, onRefreshKey = 0 }) {
+function FieldPerformance({
+  employeeMap = {},
+  onRefreshKey = 0,
+}) {
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [period, setPeriod] = useState("");
   const [search, setSearch] = useState("");
+  const [activeTab, setActiveTab] = useState("monthly");
+
+  /* ---------------- LOAD DATA ---------------- */
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -34,14 +39,15 @@ function FieldPerformance({ employeeMap = {}, onRefreshKey = 0 }) {
       const data = await calculateFieldPerformance();
       setRows(data ?? []);
     } catch (err) {
-      setError(err?.message || "Gagal memuat data performa.");
+      setError(
+        err?.message || "Gagal memuat data performa."
+      );
       setRows([]);
     } finally {
       setLoading(false);
     }
   }, []);
 
-  // Load pertama dan setiap kali dashboard melakukan refresh.
   useEffect(() => {
     load();
   }, [load, onRefreshKey]);
@@ -50,10 +56,10 @@ function FieldPerformance({ employeeMap = {}, onRefreshKey = 0 }) {
 
   const periods = useMemo(
     () =>
-      [...new Set(rows.map((r) => r.period).filter(Boolean))]
-        .sort()
-        .reverse(),
-    [rows],
+      [...new Set(
+        rows.map((r) => r.period).filter(Boolean)
+      )].sort().reverse(),
+    [rows]
   );
 
   useEffect(() => {
@@ -67,34 +73,152 @@ function FieldPerformance({ employeeMap = {}, onRefreshKey = 0 }) {
     }
   }, [periods, period]);
 
-  /* ---------------- FILTER ---------------- */
+  /* ---------------- FILTER PENCARIAN ---------------- */
+
+  const matchesSearch = useCallback(
+    (r) => {
+      const q = search.trim().toLowerCase();
+
+      if (!q) return true;
+
+      const name = String(
+        r.employee_name ?? r.person_batch ?? ""
+      ).toLowerCase();
+
+      const batch = String(
+        r.person_batch ?? ""
+      ).toLowerCase();
+
+      return name.includes(q) || batch.includes(q);
+    },
+    [search]
+  );
+
+  /* ---------------- PERFORMANCE BULANAN ---------------- */
 
   const visible = useMemo(() => {
-    const q = search.trim().toLowerCase();
-
     return rows
       .filter((r) => r.period === period)
-      .filter((r) => {
-        if (!q) return true;
-
-        const name = String(
-          r.employee_name ?? r.person_batch ?? "",
-        ).toLowerCase();
-
-        const batch = String(r.person_batch ?? "").toLowerCase();
-
-        return name.includes(q) || batch.includes(q);
-      })
+      .filter(matchesSearch)
       .sort(
         (a, b) =>
-          Number(b.performance_score) - Number(a.performance_score),
+          Number(b.performance_score) -
+          Number(a.performance_score)
       );
-  }, [rows, period, search]);
+  }, [rows, period, matchesSearch]);
 
-  /* ---------------- RINGKASAN ---------------- */
+  /* ---------------- PERFORMANCE KUMULATIF ---------------- */
+
+  const cumulativeRows = useMemo(() => {
+    const grouped = new Map();
+
+    rows.forEach((r) => {
+      const batch = String(
+        r.person_batch ?? ""
+      ).trim();
+
+      if (!batch) return;
+
+      if (!grouped.has(batch)) {
+        grouped.set(batch, {
+          person_batch: batch,
+          employee_name: r.employee_name,
+          employee_position: r.employee_position,
+          total_performance: 0,
+          total_points: 0,
+          total_months: 0,
+          total_weekdays_present: 0,
+          total_overtime_days: 0,
+          monthly_details: [],
+        });
+      }
+
+      const employee = grouped.get(batch);
+
+      employee.total_performance +=
+        Number(r.performance_score) || 0;
+
+      employee.total_points +=
+        Number(r.total_points) || 0;
+
+      employee.total_months += 1;
+
+      employee.total_weekdays_present +=
+        Number(r.weekdays_present) || 0;
+
+      employee.total_overtime_days +=
+        Number(r.overtime_days) || 0;
+
+      employee.monthly_details.push({
+        period: r.period,
+        performance_score:
+          Number(r.performance_score) || 0,
+        attendance_pct:
+          Number(r.attendance_pct) || 0,
+        points_pct:
+          Number(r.points_pct) || 0,
+        total_points:
+          Number(r.total_points) || 0,
+        weekdays_present:
+          Number(r.weekdays_present) || 0,
+        working_days_as_of:
+          Number(
+            r.working_days_as_of ?? r.weekdays
+          ) || 0,
+      });
+    });
+
+    return Array.from(grouped.values())
+      .filter(matchesSearch)
+      .map((item) => ({
+        ...item,
+
+        total_performance:
+          Math.round(
+            (item.total_performance + Number.EPSILON) *
+              100
+          ) / 100,
+
+        total_points:
+          Math.round(
+            (item.total_points + Number.EPSILON) *
+              100
+          ) / 100,
+
+        monthly_details: item.monthly_details.sort(
+          (a, b) =>
+            a.period.localeCompare(b.period)
+        ),
+      }))
+      .sort((a, b) => {
+        if (
+          b.total_performance !==
+          a.total_performance
+        ) {
+          return (
+            b.total_performance -
+            a.total_performance
+          );
+        }
+
+        return String(
+          a.employee_name ?? ""
+        ).localeCompare(
+          String(b.employee_name ?? "")
+        );
+      })
+      .map((item, index) => ({
+        ...item,
+        rank: index + 1,
+      }));
+  }, [rows, matchesSearch]);
+
+  /* ---------------- RINGKASAN BULANAN ---------------- */
 
   const summary = useMemo(() => {
-    const all = rows.filter((r) => r.period === period);
+    const all = rows.filter(
+      (r) => r.period === period
+    );
 
     if (all.length === 0) {
       return {
@@ -106,13 +230,15 @@ function FieldPerformance({ employeeMap = {}, onRefreshKey = 0 }) {
 
     const avg =
       all.reduce(
-        (sum, r) => sum + Number(r.performance_score || 0),
-        0,
+        (sum, r) =>
+          sum + Number(r.performance_score || 0),
+        0
       ) / all.length;
 
     const top = [...all].sort(
       (a, b) =>
-        Number(b.performance_score) - Number(a.performance_score),
+        Number(b.performance_score) -
+        Number(a.performance_score)
     )[0];
 
     return {
@@ -122,44 +248,47 @@ function FieldPerformance({ employeeMap = {}, onRefreshKey = 0 }) {
     };
   }, [rows, period]);
 
+  /* ---------------- RINGKASAN KUMULATIF ---------------- */
+
+  const cumulativeSummary = useMemo(() => {
+    if (cumulativeRows.length === 0) {
+      return {
+        count: 0,
+        top: null,
+        total: 0,
+      };
+    }
+
+    return {
+      count: cumulativeRows.length,
+      top: cumulativeRows[0],
+      total: cumulativeRows.reduce(
+        (sum, item) =>
+          sum + item.total_performance,
+        0
+      ),
+    };
+  }, [cumulativeRows]);
+
   /* ---------------- RENDER ---------------- */
 
   return (
     <div className="sp-card sp-perf">
+
+      {/* HEADER */}
+
       <div className="sp-perf-head">
         <div>
           <h3>Performa PMCoW &amp; Crew</h3>
+
           <p>
             Nilai performa = 30% kehadiran + 70% poin.
             Minimal 30 job untuk memperoleh poin (job × 1,11).
-            Setiap hari lembur mendapatkan tambahan 2 poin.
+            Bonus lembur sebesar 10 poin per hari.
           </p>
         </div>
 
         <div className="sp-perf-tools">
-          <select
-            value={period}
-            onChange={(e) => setPeriod(e.target.value)}
-            disabled={periods.length === 0}
-          >
-            {periods.length === 0 ? (
-              <option value="">Belum ada data</option>
-            ) : (
-              periods.map((p) => (
-                <option key={p} value={p}>
-                  {fmtPeriod(p)}
-                </option>
-              ))
-            )}
-          </select>
-
-          <input
-            type="text"
-            placeholder="Cari nama / batch..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-
           <button
             type="button"
             className="df-btn-outline"
@@ -171,112 +300,442 @@ function FieldPerformance({ employeeMap = {}, onRefreshKey = 0 }) {
         </div>
       </div>
 
+      {/* ERROR */}
+
       {error && (
         <div className="sp-alert sp-alert-error">
           {error}
         </div>
       )}
 
-      <div className="sp-perf-summary">
-        <div>
-          <small>Jumlah personel</small>
-          <strong>{summary.count}</strong>
-        </div>
+      {/* TAB */}
 
-        <div>
-          <small>Rata-rata performa</small>
-          <strong>{num(summary.avg)}</strong>
-        </div>
+      <div className="sp-perf-tabs">
+        <button
+          type="button"
+          className={
+            activeTab === "monthly" ? "active" : ""
+          }
+          onClick={() => setActiveTab("monthly")}
+        >
+          Performance Bulanan
+        </button>
 
-        <div>
-          <small>Performa tertinggi</small>
-          <strong>
-            {summary.top
-              ? `${summary.top.employee_name ?? summary.top.person_batch} (${num(summary.top.performance_score)})`
-              : "-"}
-          </strong>
-        </div>
+        <button
+          type="button"
+          className={
+            activeTab === "cumulative" ? "active" : ""
+          }
+          onClick={() => setActiveTab("cumulative")}
+        >
+          Performance Kumulatif
+        </button>
       </div>
 
+      {/* FILTER */}
+
+      <div className="sp-perf-tools sp-perf-filter">
+
+        {activeTab === "monthly" && (
+          <select
+            value={period}
+            onChange={(e) =>
+              setPeriod(e.target.value)
+            }
+            disabled={periods.length === 0}
+          >
+            {periods.length === 0 ? (
+              <option value="">
+                Belum ada data
+              </option>
+            ) : (
+              periods.map((p) => (
+                <option key={p} value={p}>
+                  {fmtPeriod(p)}
+                </option>
+              ))
+            )}
+          </select>
+        )}
+
+        <input
+          type="text"
+          placeholder="Cari nama / batch..."
+          value={search}
+          onChange={(e) =>
+            setSearch(e.target.value)
+          }
+        />
+      </div>
+
+      {/* LOADING */}
+
       {loading ? (
-        <p className="sp-perf-empty">Memuat data...</p>
+        <p className="sp-perf-empty">
+          Memuat data...
+        </p>
       ) : (
-        <div className="sp-perf-scroll">
-          <table className="sp-perf-table">
-            <thead>
-              <tr>
-                <th>#</th>
-                <th>Nama</th>
-                <th>Posisi</th>
-                <th>Total poin</th>
-                <th>Hari kerja hadir</th>
-                <th>Hari lembur</th>
-                <th>Kehadiran (%)</th>
-                <th>Poin (%)</th>
-                <th>Performa Bulanan</th>
-              </tr>
-            </thead>
+        <>
 
-            <tbody>
-              {visible.length === 0 ? (
-                <tr>
-                  <td colSpan={9} className="sp-perf-empty">
-                    Tidak ada data performa untuk periode ini.
-                  </td>
-                </tr>
-              ) : (
-                visible.map((r, i) => {
-                  const position =
-                    employeeMap[String(r.person_batch)]?.position ??
-                    r.employee_position ??
-                    "-";
+          {/* PERFORMANCE BULANAN */}
 
-                  const score = Math.min(
-                    Math.max(Number(r.performance_score) || 0, 0),
-                    100,
-                  );
+          {activeTab === "monthly" && (
+            <>
 
-                  return (
-                    <tr key={`${r.person_batch}-${r.period}`}>
-                      <td>{i + 1}</td>
+              {/* RINGKASAN */}
 
-                      <td>
-                        {r.employee_name ?? r.person_batch}
-                      </td>
+              <div className="sp-perf-summary">
 
-                      <td>{position}</td>
+                <div>
+                  <small>Jumlah personel</small>
+                  <strong>{summary.count}</strong>
+                </div>
 
-                      <td>{num(r.total_points)}</td>
+                <div>
+                  <small>Rata-rata performa</small>
+                  <strong>{num(summary.avg)}</strong>
+                </div>
 
-                      <td>
-                        {r.weekdays_present} / {r.weekdays}
-                      </td>
+                <div>
+                  <small>Performa tertinggi</small>
+                  <strong>
+                    {summary.top
+                      ? `${summary.top.employee_name ?? summary.top.person_batch} (${num(summary.top.performance_score)})`
+                      : "-"}
+                  </strong>
+                </div>
 
-                      <td>{r.overtime_days}</td>
+              </div>
 
-                      <td>{num(r.attendance_pct)}</td>
+              {/* TABEL BULANAN */}
 
-                      <td>{num(r.points_pct)}</td>
+              <div className="sp-perf-scroll">
+                <table className="sp-perf-table">
 
-                      <td>
-                        <div className="sp-perf-bar">
-                          <span
-                            style={{
-                              width: `${score}%`,
-                            }}
-                          />
-                        </div>
-
-                        <strong>{num(r.performance_score)}</strong>
-                      </td>
+                  <thead>
+                    <tr>
+                      <th>#</th>
+                      <th>Nama</th>
+                      <th>Posisi</th>
+                      <th>Total poin</th>
+                      <th>Hari kerja hadir</th>
+                      <th>Hari lembur</th>
+                      <th>Kehadiran (%)</th>
+                      <th>Poin (%)</th>
+                      <th>Performa Bulanan</th>
                     </tr>
-                  );
-                })
+                  </thead>
+
+                  <tbody>
+
+                    {visible.length === 0 ? (
+                      <tr>
+                        <td
+                          colSpan={9}
+                          className="sp-perf-empty"
+                        >
+                          Tidak ada data performa untuk periode ini.
+                        </td>
+                      </tr>
+                    ) : (
+                      visible.map((r, i) => {
+
+                        const position =
+                          employeeMap[
+                            String(r.person_batch)
+                          ]?.position ??
+                          r.employee_position ??
+                          "-";
+
+                        const score = Math.min(
+                          Math.max(
+                            Number(r.performance_score) || 0,
+                            0
+                          ),
+                          100
+                        );
+
+                        const workingDays =
+                          Number(
+                            r.working_days_as_of ??
+                            r.weekdays
+                          ) || 0;
+
+                        return (
+                          <tr
+                            key={`${r.person_batch}-${r.period}`}
+                          >
+
+                            <td>{i + 1}</td>
+
+                            <td>
+                              {r.employee_name ??
+                                r.person_batch}
+                            </td>
+
+                            <td>{position}</td>
+
+                            <td>
+                              {num(r.total_points)}
+                            </td>
+
+                            <td>
+                              {r.weekdays_present} / {workingDays}
+                            </td>
+
+                            <td>
+                              {r.overtime_days}
+                            </td>
+
+                            <td>
+                              {num(r.attendance_pct)}%
+                            </td>
+
+                            <td>
+                              {num(r.points_pct)}%
+                            </td>
+
+                            <td>
+                              <div className="sp-perf-bar">
+                                <span
+                                  style={{
+                                    width: `${score}%`,
+                                  }}
+                                />
+                              </div>
+
+                              <strong>
+                                {num(r.performance_score)}
+                              </strong>
+                            </td>
+
+                          </tr>
+                        );
+                      })
+                    )}
+
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="sp-perf-note">
+                <strong>Keterangan:</strong>
+                {" "}Hari kerja hadir dihitung berdasarkan hari kerja
+                yang telah berjalan. Sabtu, Minggu, dan tanggal merah
+                tidak masuk perhitungan absensi. Target poin tetap
+                berdasarkan total hari kerja satu bulan.
+              </div>
+
+            </>
+          )}
+
+          {/* PERFORMANCE KUMULATIF */}
+
+          {activeTab === "cumulative" && (
+            <>
+
+              {/* RINGKASAN KUMULATIF */}
+
+              <div className="sp-perf-summary">
+
+                <div>
+                  <small>Jumlah personel</small>
+                  <strong>
+                    {cumulativeSummary.count}
+                  </strong>
+                </div>
+
+                <div>
+                  <small>Total seluruh nilai performa</small>
+                  <strong>
+                    {num(cumulativeSummary.total)}
+                  </strong>
+                </div>
+
+                <div>
+                  <small>Karyawan terbaik keseluruhan</small>
+                  <strong>
+                    {cumulativeSummary.top
+                      ? `${cumulativeSummary.top.employee_name ?? cumulativeSummary.top.person_batch} (${num(cumulativeSummary.top.total_performance)})`
+                      : "-"}
+                  </strong>
+                </div>
+
+              </div>
+
+              <div className="sp-perf-note">
+                Ranking berdasarkan penjumlahan nilai performance
+                bulanan seluruh periode yang tersedia.
+              </div>
+
+              {/* TABEL KUMULATIF */}
+
+              <div className="sp-perf-scroll">
+                <table className="sp-perf-table">
+
+                  <thead>
+                    <tr>
+                      <th>Peringkat</th>
+                      <th>Nama Karyawan</th>
+                      <th>Posisi</th>
+                      <th>Jumlah Bulan</th>
+                      <th>Total Poin</th>
+                      <th>Total Hari Lembur</th>
+                      <th>Total Performance</th>
+                    </tr>
+                  </thead>
+
+                  <tbody>
+
+                    {cumulativeRows.length === 0 ? (
+                      <tr>
+                        <td
+                          colSpan={7}
+                          className="sp-perf-empty"
+                        >
+                          Belum ada data performance kumulatif.
+                        </td>
+                      </tr>
+                    ) : (
+                      cumulativeRows.map((r) => {
+
+                        const position =
+                          employeeMap[
+                            String(r.person_batch)
+                          ]?.position ??
+                          r.employee_position ??
+                          "-";
+
+                        return (
+                          <tr key={r.person_batch}>
+
+                            <td>
+                              <strong>
+                                {r.rank === 1
+                                  ? "🥇 1"
+                                  : r.rank === 2
+                                    ? "🥈 2"
+                                    : r.rank === 3
+                                      ? "🥉 3"
+                                      : r.rank}
+                              </strong>
+                            </td>
+
+                            <td>
+                              {r.employee_name ??
+                                r.person_batch}
+                            </td>
+
+                            <td>{position}</td>
+
+                            <td>{r.total_months}</td>
+
+                            <td>
+                              {num(r.total_points)}
+                            </td>
+
+                            <td>
+                              {r.total_overtime_days}
+                            </td>
+
+                            <td>
+                              <strong>
+                                {num(r.total_performance)}
+                              </strong>
+                            </td>
+
+                          </tr>
+                        );
+                      })
+                    )}
+
+                  </tbody>
+                </table>
+              </div>
+
+              {/* DETAIL PERFORMANCE BULANAN */}
+
+              {cumulativeRows.length > 0 && (
+                <div className="sp-perf-month-details">
+
+                  <h4>
+                    Rincian Performance per Bulan
+                  </h4>
+
+                  {cumulativeRows.map((r) => (
+                    <details key={r.person_batch}>
+
+                      <summary>
+                        {r.employee_name ??
+                          r.person_batch}
+                        {" — "}
+                        Total: {num(r.total_performance)}
+                      </summary>
+
+                      <div className="sp-perf-scroll">
+                        <table className="sp-perf-table">
+
+                          <thead>
+                            <tr>
+                              <th>Bulan</th>
+                              <th>Hari Hadir</th>
+                              <th>Kehadiran (%)</th>
+                              <th>Poin (%)</th>
+                              <th>Total Poin</th>
+                              <th>Performance</th>
+                            </tr>
+                          </thead>
+
+                          <tbody>
+                            {r.monthly_details.map((m) => (
+                              <tr key={m.period}>
+
+                                <td>
+                                  {fmtPeriod(m.period)}
+                                </td>
+
+                                <td>
+                                  {m.weekdays_present} / {m.working_days_as_of}
+                                </td>
+
+                                <td>
+                                  {num(m.attendance_pct)}%
+                                </td>
+
+                                <td>
+                                  {num(m.points_pct)}%
+                                </td>
+
+                                <td>
+                                  {num(m.total_points)}
+                                </td>
+
+                                <td>
+                                  <strong>
+                                    {num(m.performance_score)}
+                                  </strong>
+                                </td>
+
+                              </tr>
+                            ))}
+                          </tbody>
+
+                        </table>
+                      </div>
+
+                    </details>
+                  ))}
+
+                </div>
               )}
-            </tbody>
-          </table>
-        </div>
+
+            </>
+          )}
+
+        </>
       )}
+
+      {/* STYLE */}
 
       <style>{`
         .sp-perf-head {
@@ -296,6 +755,7 @@ function FieldPerformance({ employeeMap = {}, onRefreshKey = 0 }) {
           font-size:13px;
           color:#5b6573;
           max-width:520px;
+          line-height:1.6;
         }
 
         .sp-perf-tools {
@@ -318,9 +778,39 @@ function FieldPerformance({ employeeMap = {}, onRefreshKey = 0 }) {
           cursor:not-allowed;
         }
 
+        .sp-perf-tabs {
+          display:flex;
+          gap:8px;
+          border-bottom:1px solid #e1e5ee;
+          margin-bottom:16px;
+        }
+
+        .sp-perf-tabs button {
+          border:0;
+          background:transparent;
+          padding:11px 15px;
+          cursor:pointer;
+          color:#64748b;
+          font-size:13px;
+          font-weight:600;
+          border-bottom:3px solid transparent;
+        }
+
+        .sp-perf-tabs button.active {
+          color:#2563eb;
+          border-bottom-color:#2563eb;
+        }
+
+        .sp-perf-filter {
+          margin-bottom:16px;
+        }
+
         .sp-perf-summary {
           display:grid;
-          grid-template-columns:repeat(auto-fit,minmax(180px,1fr));
+          grid-template-columns:repeat(
+            auto-fit,
+            minmax(180px,1fr)
+          );
           gap:12px;
           margin-bottom:16px;
         }
@@ -335,10 +825,19 @@ function FieldPerformance({ employeeMap = {}, onRefreshKey = 0 }) {
           display:block;
           color:#5b6573;
           font-size:12px;
+          margin-bottom:4px;
         }
 
         .sp-perf-summary strong {
           font-size:18px;
+          overflow-wrap:anywhere;
+        }
+
+        .sp-perf-note {
+          color:#64748b;
+          font-size:12px;
+          line-height:1.6;
+          margin-top:12px;
         }
 
         .sp-perf-scroll {
@@ -388,7 +887,48 @@ function FieldPerformance({ employeeMap = {}, onRefreshKey = 0 }) {
           padding:24px !important;
           color:#8a94a3;
         }
+
+        .sp-perf-month-details {
+          margin-top:22px;
+        }
+
+        .sp-perf-month-details h4 {
+          font-size:15px;
+          margin-bottom:12px;
+        }
+
+        .sp-perf-month-details details {
+          border:1px solid #e1e5ee;
+          border-radius:8px;
+          margin-bottom:8px;
+          overflow:hidden;
+        }
+
+        .sp-perf-month-details summary {
+          cursor:pointer;
+          padding:12px;
+          font-size:13px;
+          font-weight:600;
+          background:#f8fafc;
+        }
+
+        .sp-perf-month-details .sp-perf-scroll {
+          border:0;
+          border-radius:0;
+        }
+
+        @media(max-width:600px) {
+          .sp-perf-tabs button {
+            padding:10px 8px;
+            font-size:12px;
+          }
+
+          .sp-perf-summary {
+            grid-template-columns:1fr;
+          }
+        }
       `}</style>
+
     </div>
   );
 }

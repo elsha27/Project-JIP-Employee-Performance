@@ -25,7 +25,7 @@ function App() {
         <Route
           path="/DaftarDaily"
           element={
-            <PositionRoute allowPositions={["ADMIN", "PMCOW"]}>
+            <PositionRoute allowPositions={["ADMIN", "PMCOW", "DRAFTER"]}>
               <DaftarDaily />
             </PositionRoute>
           }
@@ -33,7 +33,7 @@ function App() {
         <Route
           path="/formDailyOffice"
           element={
-            <PositionRoute allowPositions={["ADMIN"]}>
+            <PositionRoute allowPositions={["ADMIN", "DRAFTER"]}>
               <FormDailyOffice />
             </PositionRoute>
           }

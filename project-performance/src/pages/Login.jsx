@@ -7,6 +7,7 @@ import { supabase } from "../lib/supabase";
 const ROUTE_BY_POSITION = {
   admin: "/DaftarDaily",
   pmcow: "/DaftarDaily",
+  drafter: "/DaftarDaily", 
   supervisor: "/DashboardSPV",
 };
 

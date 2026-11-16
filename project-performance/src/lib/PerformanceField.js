@@ -1,4 +1,3 @@
-
 import { supabase } from "../lib/supabase";
 
 export const WEIGHT_FIELD_ATTENDANCE = 0.3;
@@ -8,8 +7,13 @@ export const MINIMUM_DAILY_JOBS = 30;
 export const TARGET_DAILY_JOBS = 90;
 export const POINT_PER_JOB = 1.11;
 
-// Bonus tambahan untuk setiap hari lembur.
-export const OVERTIME_BONUS_POINTS = 5;
+// Bonus tambahan untuk setiap hari lembur
+// (Sabtu, Minggu, atau tanggal merah).
+export const OVERTIME_BONUS_POINTS = 10;
+
+// Sumber data hari libur nasional.
+export const HOLIDAY_API_URL =
+  "https://api-harilibur.vercel.app/api";
 
 /* ---------------- HELPER ---------------- */
 
@@ -38,40 +42,120 @@ const parseJob = (value) => {
 const makeKey = (date, batch) =>
   `${date}|${String(batch ?? "").trim()}`;
 
+// Mengubah format tanggal menjadi YYYY-MM-DD.
+const normalizeDate = (value) => {
+  const [year, month, day] = getDateOnly(value).split("-");
+
+  if (!year || !month || !day) return "";
+
+  return `${year}-${pad2(month)}-${pad2(day)}`;
+};
+
 const isWeekend = (date) => {
   const day = new Date(`${date}T12:00:00`).getDay();
   return day === 0 || day === 6;
 };
 
+// Hari tidak kerja = Sabtu/Minggu ATAU tanggal merah.
+const isNonWorkingDay = (date, holidaySet) =>
+  isWeekend(date) || holidaySet.has(date);
+
+// Membuat Set tanggal libur dari tabel holidays.
+const buildHolidaySet = (holidays = []) => {
+  const safeHolidays = Array.isArray(holidays)
+    ? holidays
+    : [];
+
+  return new Set(
+    safeHolidays
+      .map((holiday) =>
+        normalizeDate(
+          typeof holiday === "string"
+            ? holiday
+            : holiday?.holiday_date,
+        ),
+      )
+      .filter(Boolean),
+  );
+};
+
 /* ---------------- HARI KERJA BULANAN ---------------- */
 
-// Senin-Jumat dihitung sebagai hari kerja.
-// Sabtu-Minggu tidak dihitung sebagai hari kerja.
-export function getWeekdaysInMonth(period) {
+// Menghitung seluruh hari kerja dalam satu bulan.
+// Senin-Jumat dikurangi tanggal merah.
+// Sabtu-Minggu tidak dihitung.
+export function getWorkingDaysInMonth(
+  period,
+  holidaySet = new Set(),
+) {
   if (!period) return 0;
 
   const [year, month] = period.split("-").map(Number);
   const totalDays = new Date(year, month, 0).getDate();
 
-  let weekdays = 0;
+  let workingDays = 0;
 
   for (let day = 1; day <= totalDays; day += 1) {
-    const date = new Date(year, month - 1, day);
-    const weekday = date.getDay();
+    const iso = `${year}-${pad2(month)}-${pad2(day)}`;
 
-    if (weekday !== 0 && weekday !== 6) {
-      weekdays += 1;
+    if (!isNonWorkingDay(iso, holidaySet)) {
+      workingDays += 1;
     }
   }
 
-  return weekdays;
+  return workingDays;
 }
+
+// Kompatibilitas dengan kode lama.
+export const getWeekdaysInMonth = getWorkingDaysInMonth;
+
+/* ---------------- HARI KERJA AS OF ---------------- */
+
+// Menghitung hari kerja dari tanggal awal sampai asOf.
+// Kedua tanggal dihitung.
+export function getWorkingDaysInRange(
+  first,
+  last,
+  holidaySet = new Set(),
+) {
+  if (!first || !last || last < first) return 0;
+
+  const start = new Date(`${first}T12:00:00`);
+  const end = new Date(`${last}T12:00:00`);
+
+  let workingDays = 0;
+
+  while (start <= end) {
+    const iso = formatISODate(start);
+
+    if (!isNonWorkingDay(iso, holidaySet)) {
+      workingDays += 1;
+    }
+
+    start.setDate(start.getDate() + 1);
+  }
+
+  return workingDays;
+}
+
+// Menentukan tanggal asOf berdasarkan bulan penilaian.
+export const getAsOfDate = (period, today) => {
+  const [year, month] = period.split("-").map(Number);
+
+  const monthEnd = formatISODate(
+    new Date(year, month, 0),
+  );
+
+  return today < monthEnd ? today : monthEnd;
+};
 
 /* ---------------- PERHITUNGAN MURNI ---------------- */
 
 export function computeFieldPerformance({
   fieldReports = [],
   employees = [],
+  holidays = [],
+  today = formatISODate(new Date()),
 }) {
   const safeReports = Array.isArray(fieldReports)
     ? fieldReports
@@ -81,12 +165,16 @@ export function computeFieldPerformance({
     ? employees
     : [];
 
-  /* ---------------- PETA KARYAWAN ---------------- */
+  const holidaySet = buildHolidaySet(holidays);
+
+  /* ---------------- A. PETA KARYAWAN ---------------- */
 
   const employeeByName = new Map();
 
   safeEmployees.forEach((employee) => {
-    const name = String(employee.employee_name ?? "").trim();
+    const name = String(
+      employee.employee_name ?? "",
+    ).trim();
 
     if (!name) return;
 
@@ -97,13 +185,15 @@ export function computeFieldPerformance({
     employeeByName.get(name).push(employee);
   });
 
-  /* ---------------- A. TOTAL JOB PMCoW PER HARI ---------------- */
+  /* ---------------- B. TOTAL JOB PMCoW PER HARI ---------------- */
 
   const pmcowDay = new Map();
 
   safeReports.forEach((report) => {
     const date = getDateOnly(report.report_date);
-    const pmcow = String(report.batch_pmcow ?? "").trim();
+    const pmcow = String(
+      report.batch_pmcow ?? "",
+    ).trim();
 
     if (!date || !pmcow) return;
 
@@ -117,12 +207,11 @@ export function computeFieldPerformance({
       });
     }
 
-    // Mengakumulasi seluruh JOB berdasarkan
-    // batch PMCoW dan tanggal yang sama.
+    // Akumulasi JOB berdasarkan PMCoW dan tanggal.
     pmcowDay.get(key).jobs += parseJob(report.job);
   });
 
-  /* ---------------- B. POIN PMCoW PER HARI ---------------- */
+  /* ---------------- C. POIN PMCoW PER HARI ---------------- */
 
   pmcowDay.forEach((item) => {
     // Minimal 30 JOB untuk memperoleh poin.
@@ -133,11 +222,15 @@ export function computeFieldPerformance({
         : 0;
   });
 
-  /* ---------------- C. PARTISIPASI PERSONEL ---------------- */
+  /* ---------------- D. PARTISIPASI PERSONEL ---------------- */
 
   const participation = new Map();
 
-  const addParticipation = (date, personBatch, viaPmcow) => {
+  const addParticipation = (
+    date,
+    personBatch,
+    viaPmcow,
+  ) => {
     const person = String(personBatch ?? "").trim();
     const pmcow = String(viaPmcow ?? "").trim();
 
@@ -164,7 +257,9 @@ export function computeFieldPerformance({
   // Crew dihitung berdasarkan crew_names.
   safeReports.forEach((report) => {
     const date = getDateOnly(report.report_date);
-    const pmcow = String(report.batch_pmcow ?? "").trim();
+    const pmcow = String(
+      report.batch_pmcow ?? "",
+    ).trim();
 
     if (!date || !pmcow) return;
 
@@ -177,17 +272,22 @@ export function computeFieldPerformance({
 
       if (!name) return;
 
-      const matchedEmployees = employeeByName.get(name) ?? [];
+      const matchedEmployees =
+        employeeByName.get(name) ?? [];
 
       matchedEmployees.forEach((employee) => {
         if (!employee.no_batch) return;
 
-        addParticipation(date, employee.no_batch, pmcow);
+        addParticipation(
+          date,
+          employee.no_batch,
+          pmcow,
+        );
       });
     });
   });
 
-  /* ---------------- D. POIN PER PERSONEL PER HARI ---------------- */
+  /* ---------------- E. POIN PER PERSONEL PER HARI ---------------- */
 
   const personDay = new Map();
 
@@ -195,15 +295,25 @@ export function computeFieldPerformance({
     const date = item.report_date;
     const person = item.person_batch;
 
-    const pmcowKey = makeKey(date, item.via_pmcow);
+    // Jangan menghitung laporan setelah asOf.
+    if (date > today) return;
+
+    const pmcowKey = makeKey(
+      date,
+      item.via_pmcow,
+    );
+
     const pmcow = pmcowDay.get(pmcowKey);
 
     if (!pmcow) return;
 
     const key = makeKey(date, person);
 
-    // Menentukan apakah tanggal termasuk lembur.
-    const overtime = isWeekend(date);
+    // Lembur = Sabtu, Minggu, atau tanggal merah.
+    const overtime = isNonWorkingDay(
+      date,
+      holidaySet,
+    );
 
     if (!personDay.has(key)) {
       personDay.set(key, {
@@ -215,22 +325,26 @@ export function computeFieldPerformance({
       });
     }
 
-    // Hari biasa = poin normal.
-    // Hari lembur = poin normal + bonus 2 poin.
+    // Poin normal + bonus lembur.
     const dailyPoints =
       pmcow.points +
       (overtime ? OVERTIME_BONUS_POINTS : 0);
 
-    // Menambahkan poin ke total personel.
+    // Akumulasi poin jika personel ikut beberapa PMCoW.
     personDay.get(key).points += dailyPoints;
   });
 
-  /* ---------------- E. REKAP BULANAN ---------------- */
+  /* ---------------- F. REKAP BULANAN ---------------- */
 
   const monthly = new Map();
 
   personDay.forEach((item) => {
     const key = `${item.person_batch}|${item.period}`;
+
+    const asOf = getAsOfDate(item.period, today);
+
+    // Laporan setelah tanggal asOf tidak dihitung.
+    if (item.report_date > asOf) return;
 
     if (!monthly.has(key)) {
       monthly.set(key, {
@@ -239,14 +353,16 @@ export function computeFieldPerformance({
         total_points: 0,
         weekdays_present: 0,
         overtime_days: 0,
+        as_of: asOf,
       });
     }
 
     const record = monthly.get(key);
 
-    // Total poin sudah termasuk bonus lembur.
+    // Total poin termasuk bonus lembur.
     record.total_points += item.points;
 
+    // Lembur tidak menambah kehadiran hari kerja.
     if (item.is_overtime) {
       record.overtime_days += 1;
     } else {
@@ -254,34 +370,52 @@ export function computeFieldPerformance({
     }
   });
 
-  /* ---------------- F. NILAI AKHIR ---------------- */
+  /* ---------------- G. NILAI AKHIR ---------------- */
 
   const results = [];
 
   monthly.forEach((item) => {
-    const weekdays = getWeekdaysInMonth(item.period);
+    // Total hari kerja satu bulan penuh.
+    const weekdays = getWorkingDaysInMonth(
+      item.period,
+      holidaySet,
+    );
 
-    // Persentase kehadiran maksimal 100%.
+    // Tanggal awal bulan.
+    const monthStart = `${item.period}-01`;
+
+    // Tanggal terakhir penilaian.
+    const asOf = item.as_of;
+
+    // Hari kerja yang sudah berjalan sampai asOf.
+    const workingDaysAsOf = getWorkingDaysInRange(
+      monthStart,
+      asOf,
+      holidaySet,
+    );
+
+    // Persentase kehadiran berdasarkan AS OF.
     const attendancePct =
-      weekdays > 0
-        ? Math.min(item.weekdays_present / weekdays, 1) * 100
+      workingDaysAsOf > 0
+        ? Math.min(
+            item.weekdays_present / workingDaysAsOf,
+            1,
+          ) * 100
         : 0;
 
-    // Target poin bulanan:
-    // 90 JOB x 1,11 poin x jumlah hari kerja.
+    // Target poin tetap berdasarkan satu bulan penuh.
     const monthlyPointTarget =
       TARGET_DAILY_JOBS *
       POINT_PER_JOB *
       weekdays;
 
     // Persentase poin tidak dibatasi 100%.
-    // Bonus lembur ikut menambah persentase.
     const pointsPct =
       monthlyPointTarget > 0
         ? (item.total_points / monthlyPointTarget) * 100
         : 0;
 
-    // Performa akhir:
+    // Nilai akhir:
     // 30% kehadiran + 70% poin.
     const performanceScore =
       attendancePct * WEIGHT_FIELD_ATTENDANCE +
@@ -289,18 +423,30 @@ export function computeFieldPerformance({
 
     const employee = safeEmployees.find(
       (e) =>
-        String(e.no_batch) === String(item.person_batch),
+        String(e.no_batch) ===
+        String(item.person_batch),
     );
 
     results.push({
       person_batch: item.person_batch,
       employee_name: employee?.employee_name ?? null,
-      employee_position: employee?.employee_position ?? null,
+      employee_position:
+        employee?.employee_position ?? null,
+
       period: item.period,
+      as_of: asOf,
+
       total_points: round2(item.total_points),
+
       weekdays_present: item.weekdays_present,
       overtime_days: item.overtime_days,
+
+      // Hari kerja dalam satu bulan penuh.
       weekdays,
+
+      // Hari kerja yang sudah berjalan.
+      working_days_as_of: workingDaysAsOf,
+
       attendance_pct: round2(attendancePct),
       points_pct: round2(pointsPct),
       performance_score: round2(performanceScore),
@@ -316,19 +462,182 @@ export function computeFieldPerformance({
   });
 }
 
+/* ---------------- PERFORMANCE KUMULATIF ---------------- */
+
+// Menjumlahkan performance bulanan setiap karyawan.
+export function calculateCumulativePerformance(
+  monthlyPerformance = [],
+) {
+  const safePerformance = Array.isArray(
+    monthlyPerformance,
+  )
+    ? monthlyPerformance
+    : [];
+
+  const cumulative = new Map();
+
+  safePerformance.forEach((item) => {
+    const batch = String(
+      item.person_batch ?? "",
+    ).trim();
+
+    if (!batch) return;
+
+    if (!cumulative.has(batch)) {
+      cumulative.set(batch, {
+        person_batch: batch,
+        employee_name: item.employee_name,
+        employee_position: item.employee_position,
+        total_performance: 0,
+        total_months: 0,
+        monthly_details: [],
+      });
+    }
+
+    const employee = cumulative.get(batch);
+
+    employee.total_performance += Number(
+      item.performance_score ?? 0,
+    );
+
+    employee.total_months += 1;
+
+    employee.monthly_details.push({
+      period: item.period,
+      performance_score: Number(
+        item.performance_score ?? 0,
+      ),
+    });
+  });
+
+  return Array.from(cumulative.values())
+    .map((item) => ({
+      ...item,
+
+      total_performance: round2(
+        item.total_performance,
+      ),
+
+      monthly_details: item.monthly_details.sort(
+        (a, b) => a.period.localeCompare(b.period),
+      ),
+    }))
+    .sort((a, b) => {
+      if (
+        b.total_performance !==
+        a.total_performance
+      ) {
+        return (
+          b.total_performance -
+          a.total_performance
+        );
+      }
+
+      return String(
+        a.employee_name ?? "",
+      ).localeCompare(
+        String(b.employee_name ?? ""),
+      );
+    })
+    .map((item, index) => ({
+      ...item,
+      rank: index + 1,
+    }));
+}
+
+/* ---------------- SINKRON HARI LIBUR DARI API ---------------- */
+
+export async function syncHolidays(year) {
+  const targetYear = Number(year);
+
+  if (!Number.isInteger(targetYear)) {
+    throw new Error("Tahun libur tidak valid");
+  }
+
+  const response = await fetch(
+    `${HOLIDAY_API_URL}?year=${targetYear}`,
+  );
+
+  if (!response.ok) {
+    throw new Error(
+      `API hari libur gagal: HTTP ${response.status}`,
+    );
+  }
+
+  const data = await response.json();
+
+  if (!Array.isArray(data) || data.length === 0) {
+    throw new Error(
+      `Data hari libur tahun ${targetYear} belum tersedia di API`,
+    );
+  }
+
+  const rows = data
+    .filter(
+      (item) =>
+        item.is_national_holiday === true,
+    )
+    .map((item) => ({
+      holiday_date: normalizeDate(
+        item.holiday_date,
+      ),
+      holiday_name: String(
+        item.holiday_name ?? "",
+      ).trim(),
+      type: "nasional",
+      source: "api",
+    }))
+    .filter(
+      (row) =>
+        row.holiday_date && row.holiday_name,
+    );
+
+  if (rows.length === 0) {
+    throw new Error(
+      `Tidak ada libur nasional untuk tahun ${targetYear} pada respons API`,
+    );
+  }
+
+  const { error } = await supabase
+    .from("holidays")
+    .upsert(rows, {
+      onConflict: "holiday_date",
+      ignoreDuplicates: true,
+    });
+
+  if (error) {
+    throw new Error(
+      `Gagal menyimpan hari libur: ${error.message}`,
+    );
+  }
+
+  return rows.length;
+}
+
 /* ---------------- AMBIL DATA SUPABASE ---------------- */
 
 // Mengambil data langsung dari Supabase.
-// Tidak membuat tabel atau mengubah database.
 export async function calculateFieldPerformance() {
-  const [fieldResult, employeeResult] = await Promise.all([
+  const [
+    fieldResult,
+    employeeResult,
+    holidayResult,
+  ] = await Promise.all([
     supabase
       .from("field_daily_reports")
-      .select("report_date, batch_pmcow, job, crew_names"),
+      .select(
+        "report_date, batch_pmcow, job, crew_names",
+      ),
 
     supabase
       .from("employees")
-      .select("no_batch, employee_name, employee_position"),
+      .select(
+        "no_batch, employee_name, employee_position",
+      ),
+
+    supabase
+      .from("holidays")
+      .select("holiday_date"),
   ]);
 
   if (fieldResult.error) {
@@ -343,8 +652,57 @@ export async function calculateFieldPerformance() {
     );
   }
 
-  return computeFieldPerformance({
-    fieldReports: fieldResult.data ?? [],
-    employees: employeeResult.data ?? [],
+  if (holidayResult.error) {
+    throw new Error(
+      `Gagal mengambil data hari libur: ${holidayResult.error.message}`,
+    );
+  }
+
+  const fieldReports = fieldResult.data ?? [];
+  const holidays = holidayResult.data ?? [];
+
+  // Memeriksa ketersediaan data hari libur per tahun.
+  const holidayYears = new Set(
+    holidays.map((h) =>
+      normalizeDate(h.holiday_date).slice(0, 4),
+    ),
+  );
+
+  const reportYears = new Set(
+    fieldReports
+      .map((r) =>
+        getDateOnly(r.report_date).slice(0, 4),
+      )
+      .filter(Boolean),
+  );
+
+  reportYears.forEach((year) => {
+    if (!holidayYears.has(year)) {
+      console.warn(
+        `[fieldPerformance] Tabel holidays belum berisi data tahun ${year}. ` +
+          `Tanggal merah tahun ${year} dihitung sebagai hari kerja. ` +
+          `Jalankan syncHolidays(${year}).`,
+      );
+    }
   });
+
+  return computeFieldPerformance({
+    fieldReports,
+    employees: employeeResult.data ?? [],
+    holidays,
+    today: formatISODate(new Date()),
+  });
+}
+
+/* ---------------- AMBIL PERFORMANCE KUMULATIF ---------------- */
+
+// Mengambil performance bulanan lalu menjumlahkannya
+// berdasarkan batch karyawan.
+export async function calculateCumulativeFieldPerformance() {
+  const monthlyPerformance =
+    await calculateFieldPerformance();
+
+  return calculateCumulativePerformance(
+    monthlyPerformance,
+  );
 }
