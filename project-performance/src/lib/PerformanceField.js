@@ -1,5 +1,9 @@
 import { supabase } from "../lib/supabase";
 
+/* =====================================================================
+   KONFIGURASI PERFORMANCE LAPANGAN
+   ===================================================================== */
+
 export const WEIGHT_FIELD_ATTENDANCE = 0.3;
 export const WEIGHT_FIELD_POINTS = 0.7;
 
@@ -7,9 +11,10 @@ export const MINIMUM_DAILY_JOBS = 30;
 export const TARGET_DAILY_JOBS = 90;
 export const POINT_PER_JOB = 1.11;
 
-// Bonus tambahan untuk setiap hari lembur
-// (Sabtu, Minggu, atau tanggal merah).
 export const OVERTIME_BONUS_POINTS = 10;
+
+// Pengurangan untuk setiap kendala lapangan.
+export const FIELD_OBSTACLE_PENALTY = 5;
 
 // Sumber data hari libur nasional.
 export const HOLIDAY_API_URL =
@@ -42,7 +47,6 @@ const parseJob = (value) => {
 const makeKey = (date, batch) =>
   `${date}|${String(batch ?? "").trim()}`;
 
-// Mengubah format tanggal menjadi YYYY-MM-DD.
 const normalizeDate = (value) => {
   const [year, month, day] = getDateOnly(value).split("-");
 
@@ -82,8 +86,6 @@ const buildHolidaySet = (holidays = []) => {
 /* ---------------- HARI KERJA BULANAN ---------------- */
 
 // Menghitung seluruh hari kerja dalam satu bulan.
-// Senin-Jumat dikurangi tanggal merah.
-// Sabtu-Minggu tidak dihitung.
 export function getWorkingDaysInMonth(
   period,
   holidaySet = new Set(),
@@ -112,7 +114,6 @@ export const getWeekdaysInMonth = getWorkingDaysInMonth;
 /* ---------------- HARI KERJA AS OF ---------------- */
 
 // Menghitung hari kerja dari tanggal awal sampai asOf.
-// Kedua tanggal dihitung.
 export function getWorkingDaysInRange(
   first,
   last,
@@ -149,12 +150,15 @@ export const getAsOfDate = (period, today) => {
   return today < monthEnd ? today : monthEnd;
 };
 
-/* ---------------- PERHITUNGAN MURNI ---------------- */
+/* =====================================================================
+   PERHITUNGAN PERFORMANCE LAPANGAN
+   ===================================================================== */
 
 export function computeFieldPerformance({
   fieldReports = [],
   employees = [],
   holidays = [],
+  fieldObstacles = [],
   today = formatISODate(new Date()),
 }) {
   const safeReports = Array.isArray(fieldReports)
@@ -163,6 +167,10 @@ export function computeFieldPerformance({
 
   const safeEmployees = Array.isArray(employees)
     ? employees
+    : [];
+
+  const safeObstacles = Array.isArray(fieldObstacles)
+    ? fieldObstacles
     : [];
 
   const holidaySet = buildHolidaySet(holidays);
@@ -191,6 +199,7 @@ export function computeFieldPerformance({
 
   safeReports.forEach((report) => {
     const date = getDateOnly(report.report_date);
+
     const pmcow = String(
       report.batch_pmcow ?? "",
     ).trim();
@@ -257,6 +266,7 @@ export function computeFieldPerformance({
   // Crew dihitung berdasarkan crew_names.
   safeReports.forEach((report) => {
     const date = getDateOnly(report.report_date);
+
     const pmcow = String(
       report.batch_pmcow ?? "",
     ).trim();
@@ -295,7 +305,7 @@ export function computeFieldPerformance({
     const date = item.report_date;
     const person = item.person_batch;
 
-    // Jangan menghitung laporan setelah asOf.
+    // Jangan menghitung laporan setelah tanggal hari ini.
     if (date > today) return;
 
     const pmcowKey = makeKey(
@@ -334,6 +344,121 @@ export function computeFieldPerformance({
     personDay.get(key).points += dailyPoints;
   });
 
+  /* ---------------- E2. PENGURANGAN POIN KENDALA LAPANGAN ---------------- */
+
+  const obstacleDeductions = new Map();
+  const processedObstacles = new Set();
+
+  safeObstacles.forEach((obstacle) => {
+    if (obstacle.field_obstacle !== true) return;
+
+    const adminBatch = String(
+      obstacle.no_batch ?? "",
+    ).trim();
+
+    const spkNumber = String(
+      obstacle.spk_number ?? "",
+    ).trim();
+
+    const workOrder = String(
+      obstacle.work_order ?? "",
+    ).trim();
+
+    if (!adminBatch || !spkNumber || !workOrder) {
+      return;
+    }
+
+    // Cari PMCoW yang ditugaskan kepada admin tersebut.
+    const assignedPmcows = safeEmployees
+      .filter(
+        (employee) =>
+          String(employee.admin_batch ?? "").trim() ===
+          adminBatch,
+      )
+      .map((employee) =>
+        String(employee.no_batch ?? "").trim(),
+      )
+      .filter(Boolean);
+
+    // Cari laporan lapangan pada segment yang sama
+    // (PMCoW, SPK, dan Work Order). Tanggal laporan admin
+    // tidak dipakai sebagai pencocok karena admin biasanya
+    // menginput daily di hari yang berbeda dari lapangan.
+    const relatedReports = safeReports.filter(
+      (report) =>
+        assignedPmcows.includes(
+          String(report.batch_pmcow ?? "").trim(),
+        ) &&
+        String(report.spk_no ?? "").trim() === spkNumber &&
+        String(report.work_order ?? "").trim() === workOrder,
+    );
+
+    // Menampung PMCoW dan crew yang terlibat beserta
+    // tanggal laporan lapangan terakhir mereka di segment ini.
+    const affectedPeople = new Map();
+
+    const touchPerson = (batch, date) => {
+      const person = String(batch ?? "").trim();
+
+      if (!person || !date) return;
+
+      const current = affectedPeople.get(person);
+
+      if (!current || date > current) {
+        affectedPeople.set(person, date);
+      }
+    };
+
+    relatedReports.forEach((report) => {
+      const reportDate = getDateOnly(report.report_date);
+
+      // PMCoW ikut terkena pengurangan.
+      touchPerson(report.batch_pmcow, reportDate);
+
+      // Anggota crew ikut terkena pengurangan.
+      const crewNames = Array.isArray(report.crew_names)
+        ? report.crew_names
+        : [];
+
+      crewNames.forEach((crewName) => {
+        const name = String(crewName ?? "").trim();
+
+        const matchedEmployees =
+          employeeByName.get(name) ?? [];
+
+        matchedEmployees.forEach((employee) => {
+          touchPerson(employee.no_batch, reportDate);
+        });
+      });
+    });
+
+    // Terapkan pengurangan poin kendala kepada setiap personel.
+    // Pengurangan dicatat di bulan saat personel mengerjakan segment.
+    affectedPeople.forEach((workDate, personBatch) => {
+      const obstacleKey = [
+        spkNumber,
+        workOrder,
+        personBatch,
+      ].join("|");
+
+      // Satu segment hanya mengurangi satu kali per personel,
+      // walaupun admin mencentang kendala di beberapa daily.
+      if (processedObstacles.has(obstacleKey)) return;
+
+      processedObstacles.add(obstacleKey);
+
+      const monthlyKey = `${personBatch}|${getMonthKey(
+        workDate,
+      )}`;
+
+      obstacleDeductions.set(
+        monthlyKey,
+        (obstacleDeductions.get(monthlyKey) ?? 0) +
+          FIELD_OBSTACLE_PENALTY,
+      );
+    });
+  });
+
   /* ---------------- F. REKAP BULANAN ---------------- */
 
   const monthly = new Map();
@@ -368,6 +493,22 @@ export function computeFieldPerformance({
     } else {
       record.weekdays_present += 1;
     }
+  });
+
+  /* ---------------- F2. TERAPKAN PENGURANGAN POIN ---------------- */
+
+  monthly.forEach((item) => {
+    const key = `${item.person_batch}|${item.period}`;
+
+    const deduction = obstacleDeductions.get(key) ?? 0;
+
+    item.obstacle_deduction = deduction;
+
+    // Poin tidak boleh kurang dari 0.
+    item.total_points = Math.max(
+      0,
+      item.total_points - deduction,
+    );
   });
 
   /* ---------------- G. NILAI AKHIR ---------------- */
@@ -438,6 +579,11 @@ export function computeFieldPerformance({
 
       total_points: round2(item.total_points),
 
+      // Informasi pengurangan kendala.
+      obstacle_deduction: round2(
+        item.obstacle_deduction ?? 0,
+      ),
+
       weekdays_present: item.weekdays_present,
       overtime_days: item.overtime_days,
 
@@ -462,7 +608,9 @@ export function computeFieldPerformance({
   });
 }
 
-/* ---------------- PERFORMANCE KUMULATIF ---------------- */
+/* =====================================================================
+   PERFORMANCE KUMULATIF
+   ===================================================================== */
 
 // Menjumlahkan performance bulanan setiap karyawan.
 export function calculateCumulativePerformance(
@@ -545,7 +693,9 @@ export function calculateCumulativePerformance(
     }));
 }
 
-/* ---------------- SINKRON HARI LIBUR DARI API ---------------- */
+/* =====================================================================
+   SINKRON HARI LIBUR DARI API
+   ===================================================================== */
 
 export async function syncHolidays(year) {
   const targetYear = Number(year);
@@ -614,7 +764,9 @@ export async function syncHolidays(year) {
   return rows.length;
 }
 
-/* ---------------- AMBIL DATA SUPABASE ---------------- */
+/* =====================================================================
+   AMBIL DATA SUPABASE
+   ===================================================================== */
 
 // Mengambil data langsung dari Supabase.
 export async function calculateFieldPerformance() {
@@ -622,22 +774,30 @@ export async function calculateFieldPerformance() {
     fieldResult,
     employeeResult,
     holidayResult,
+    obstacleResult,
   ] = await Promise.all([
     supabase
       .from("field_daily_reports")
       .select(
-        "report_date, batch_pmcow, job, crew_names",
+        "report_date, batch_pmcow, job, crew_names, spk_no, work_order",
       ),
 
     supabase
       .from("employees")
       .select(
-        "no_batch, employee_name, employee_position",
+        "no_batch, employee_name, employee_position, admin_batch",
       ),
 
     supabase
       .from("holidays")
       .select("holiday_date"),
+
+    supabase
+      .from("daily_report_admin")
+      .select(
+        "report_date, no_batch, spk_number, work_order, field_obstacle",
+      )
+      .eq("field_obstacle", true),
   ]);
 
   if (fieldResult.error) {
@@ -658,8 +818,16 @@ export async function calculateFieldPerformance() {
     );
   }
 
+  if (obstacleResult.error) {
+    throw new Error(
+      `Gagal mengambil data kendala lapangan: ${obstacleResult.error.message}`,
+    );
+  }
+
   const fieldReports = fieldResult.data ?? [];
   const holidays = holidayResult.data ?? [];
+  const employees = employeeResult.data ?? [];
+  const fieldObstacles = obstacleResult.data ?? [];
 
   // Memeriksa ketersediaan data hari libur per tahun.
   const holidayYears = new Set(
@@ -688,13 +856,16 @@ export async function calculateFieldPerformance() {
 
   return computeFieldPerformance({
     fieldReports,
-    employees: employeeResult.data ?? [],
+    employees,
     holidays,
+    fieldObstacles,
     today: formatISODate(new Date()),
   });
 }
 
-/* ---------------- AMBIL PERFORMANCE KUMULATIF ---------------- */
+/* =====================================================================
+   AMBIL PERFORMANCE KUMULATIF
+   ===================================================================== */
 
 // Mengambil performance bulanan lalu menjumlahkannya
 // berdasarkan batch karyawan.

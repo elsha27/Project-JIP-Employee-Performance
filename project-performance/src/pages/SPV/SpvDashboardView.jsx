@@ -24,10 +24,6 @@ const relTime = (ts) => {
 const fmtNum = (n) =>
   Number(n || 0).toLocaleString("id-ID", { maximumFractionDigits: 1 });
 
-// daily dianggap milik admin kalau report_role kosong (data lama) atau 'ADMIN'
-const isAdminRow = (r) => !r.report_role || r.report_role === "ADMIN";
-const isDrafterRow = (r) => r.report_role === "DRAFTER";
-
 /*
   Segment "on progress" pada satu tahap = segment (SPK + work order) yang sudah
   dikerjakan tahap itu, tapi status terakhirnya belum Finish.
@@ -132,6 +128,11 @@ export default function SpvDashboardView({
   updatedAt,
   onRefresh,
 }) {
+  // daily admin & drafter ada di tabel yang sama; perannya mengikuti posisi karyawan
+  const isDrafterRow = (r) =>
+    String(employeeMap[String(r.no_batch)]?.position ?? "").trim().toUpperCase() === "DRAFTER";
+  const isAdminRow = (r) => !isDrafterRow(r);
+
   /* ================= KARTU STATISTIK ================= */
 
   const stats = useMemo(() => {
@@ -150,7 +151,7 @@ export default function SpvDashboardView({
         statusOf: (r) => r.status,
       }),
 
-      // admin & drafter: daily di tabel yang sama, dibedakan oleh report_role
+      // admin & drafter: daily di tabel yang sama, dibedakan oleh posisi karyawan
       admin: onProgress(adminReports.filter(isAdminRow), {
         spkOf: (r) => r.spk_number,
         woOf: (r) => r.work_order,
@@ -162,7 +163,8 @@ export default function SpvDashboardView({
         statusOf: (r) => r.status_report,
       }),
     };
-  }, [employees, fieldReports, adminReports]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [employees, fieldReports, adminReports, employeeMap]);
 
   /* ================= DONUT STATUS PEKERJAAN ================= */
 

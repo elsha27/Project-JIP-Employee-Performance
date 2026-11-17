@@ -32,8 +32,33 @@ const emptyKegiatan = () => ({ kategori: "", keterangan: "" });
 
 const pad = (n) => String(n + 1).padStart(2, "0");
 
+// Progress kumulatif: rentang joint dari daily sebelumnya ikut dihitung.
+// Ubah ke false kalau progress hanya boleh dihitung dari rentang joint pada entri yang sedang diisi.
+const PROGRESS_KUMULATIF = true;
+
 // kunci pencocokan admin <-> lapangan: SPK + work order
 const fieldKey = (spk, wo) => `${spk}|${wo}`;
+
+// jumlah joint UNIK dari beberapa rentang [awal, akhir] (rentang yang tumpang tindih tidak dihitung dua kali)
+const countJoints = (ranges) => {
+  const valid = ranges
+    .filter(([a, b]) => Number.isFinite(a) && Number.isFinite(b) && b >= a)
+    .sort((x, y) => x[0] - y[0]);
+  let total = 0;
+  let curStart = null;
+  let curEnd = null;
+  for (const [a, b] of valid) {
+    if (curEnd === null || a > curEnd + 1) {
+      if (curEnd !== null) total += curEnd - curStart + 1;
+      curStart = a;
+      curEnd = b;
+    } else {
+      curEnd = Math.max(curEnd, b);
+    }
+  }
+  if (curEnd !== null) total += curEnd - curStart + 1;
+  return total;
+};
 
 function FormDailyOffice() {
   const [header, setHeader] = useState({
@@ -50,10 +75,11 @@ function FormDailyOffice() {
   const [segmentList, setSegmentList] = useState([]);
   // total joint yang sudah diinput lapangan per (SPK + work order)
   const [fieldJoints, setFieldJoints] = useState({});
-  // peran yang dimiliki user: ADMIN dan/atau DRAFTER
-  // (diambil dari employee_position; dipakai untuk menghitung performance)
+  // peran yang dimiliki user: ADMIN dan/atau DRAFTER (daily disimpan di tabel yang sama)
   const [myRoles, setMyRoles] = useState(["ADMIN"]);
   const [reportRole, setReportRole] = useState("ADMIN");
+  // rentang joint yang sudah pernah diinput orang ini per (SPK + work order)
+  const [myRanges, setMyRanges] = useState({});
 
   useEffect(() => {
     const fetchData = async () => {
@@ -128,6 +154,26 @@ function FormDailyOffice() {
             nama: emp.employee_name,
             posisi: emp.employee_position,
           }));
+
+          // rentang joint yang sudah pernah diinput (dasar progress kumulatif)
+          const { data: mine, error: mineError } = await supabase
+            .from("daily_report_admin")
+            .select("spk_number, work_order, start_joint, end_joint")
+            .eq("no_batch", emp.no_batch)
+            .not("work_order", "is", null);
+
+          if (mineError) {
+            console.error("Gagal mengambil riwayat joint:", mineError.message);
+          } else {
+            const rangeMap = {};
+            (mine ?? []).forEach((r) => {
+              if (r.start_joint == null || r.end_joint == null) return;
+              const k = fieldKey(r.spk_number, r.work_order);
+              if (!rangeMap[k]) rangeMap[k] = [];
+              rangeMap[k].push([Number(r.start_joint), Number(r.end_joint)]);
+            });
+            setMyRanges(rangeMap);
+          }
         }
       }
     };
@@ -144,6 +190,35 @@ function FormDailyOffice() {
 
   const onHeader = (e) =>
     setHeader({ ...header, [e.target.name]: e.target.value });
+
+  /* ---------- Progress otomatis ----------
+     progress = joint unik yang sudah dikerjakan / total joint dari lapangan.
+     Kumulatif: rentang dari daily sebelumnya + yang sedang diisi (segment sama).
+     Semua joint terpenuhi = 100%, kalau belum maka sebanding. */
+  const progressOf = (spkId, segmentId) => {
+    if (!spkId || !segmentId) return null;
+    const key = fieldKey(spkId, segmentId);
+    const max = fieldJoints[key];
+    if (!max) return null;
+
+    const ranges = PROGRESS_KUMULATIF ? [...(myRanges[key] ?? [])] : [];
+    spkBlocks.forEach((b) =>
+      b.segments.forEach((s) => {
+        if (fieldKey(b.spkId, s.segmentId) !== key) return;
+        if (s.jointDari === "" || s.jointSampai === "") return;
+        ranges.push([Number(s.jointDari), Number(s.jointSampai)]);
+      }),
+    );
+    if (ranges.length === 0) return null;
+
+    return Math.min(100, Math.round((countJoints(ranges) / max) * 100));
+  };
+
+  // joint yang sudah dikerjakan di daily-daily sebelumnya (untuk keterangan di bawah kolom progress)
+  const doneBefore = (spkId, segmentId) =>
+    PROGRESS_KUMULATIF && spkId && segmentId
+      ? countJoints(myRanges[fieldKey(spkId, segmentId)] ?? [])
+      : 0;
 
   /* ---------- SPK & segment ---------- */
   const updateSpk = (i, spkId) =>
@@ -286,7 +361,7 @@ function FormDailyOffice() {
         end_joint: s.jointSampai === "" ? null : Number(s.jointSampai),
         notes_report: s.catatan || null,
         status_report: s.status,
-        progress: s.progress === "" ? null : Number(s.progress),
+        progress: progressOf(b.spkId, s.segmentId),
         other_activities: null,
         notes_other_activities: null,
         field_obstacle: s.kendala === "ya",
@@ -324,26 +399,25 @@ function FormDailyOffice() {
 
       if (insertError) throw insertError;
 
-      // 2. Catat absen otomatis ke tabel attendance
-      const { error: attError } = await supabase.from("attendance").upsert(
-        {
-          no_batch: employeeNoBatch,
-          attendance_date: header.tanggal,
-          status: "Hadir",
-        },
-        { onConflict: "no_batch,attendance_date", ignoreDuplicates: true }
-      );
-
-      if (attError) throw attError;
-
-      // 3. Hitung & simpan performance (riwayat; yang terbaru = nilai saat ini).
-      //    Peran (ADMIN/DRAFTER) dari employee_position.
+      // 2. Hitung & simpan performance admin (riwayat; yang terbaru = nilai saat ini).
+      //    Kehadiran dihitung dari tanggal daily yang diinput.
       //    Kalau gagal, daily tetap tersimpan.
       try {
         await calculateAndSavePerformance(employeeNoBatch, reportRole, header.tanggal);
       } catch (perfErr) {
         console.error("Gagal menghitung performance:", perfErr);
       }
+
+      // perbarui riwayat rentang joint supaya progress submit berikutnya benar
+      setMyRanges((prev) => {
+        const next = { ...prev };
+        rowsPekerjaan.forEach((r) => {
+          if (r.start_joint == null || r.end_joint == null) return;
+          const k = fieldKey(r.spk_number, r.work_order);
+          next[k] = [...(next[k] ?? []), [r.start_joint, r.end_joint]];
+        });
+        return next;
+      });
 
       setSent(true);
 
@@ -417,7 +491,6 @@ function FormDailyOffice() {
                   />
                 </label>
               </div>
-
 
               {/* Baris 2: tanggal, jam mulai, jam selesai */}
               <div className="df-grid df-grid-3">
@@ -526,6 +599,8 @@ function FormDailyOffice() {
                       const fieldMax = seg.segmentId
                         ? fieldJoints[fieldKey(block.spkId, seg.segmentId)]
                         : undefined;
+                      const progress = progressOf(block.spkId, seg.segmentId);
+                      const before = doneBefore(block.spkId, seg.segmentId);
 
                       return (
                         <div className="df-segment" key={j}>
@@ -603,16 +678,20 @@ function FormDailyOffice() {
                             </label>
 
                             <label className="df-field">
-                              <span>Progress % (opsional)</span>
+                              <span>Progress % (otomatis dari joint)</span>
                               <input
-                                type="number"
+                                type="text"
                                 name="progress"
-                                placeholder="0 - 100"
-                                min="0"
-                                max="100"
-                                value={seg.progress}
-                                onChange={(e) => updateSegment(i, j, e)}
+                                placeholder="Otomatis dari joint"
+                                value={progress == null ? "" : `${progress}%`}
+                                readOnly
                               />
+                              {before > 0 && (
+                                <small style={{ display: "block", marginTop: 4, opacity: 0.75 }}>
+                                  Sudah dikerjakan di daily sebelumnya: {before}
+                                  {fieldMax ? ` dari ${fieldMax}` : ""} joint (progress dihitung kumulatif).
+                                </small>
+                              )}
                             </label>
 
                             <label className="df-field">
