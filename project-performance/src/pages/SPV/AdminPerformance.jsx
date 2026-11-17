@@ -31,6 +31,13 @@ const monthLabel = (ym) => {
   });
 };
 
+const dayName = (iso) =>
+  iso
+    ? new Date(`${String(iso).slice(0, 10)}T12:00:00`).toLocaleDateString("id-ID", {
+        weekday: "long",
+      })
+    : "-";
+
 const round2 = (n) => Math.round((n + Number.EPSILON) * 100) / 100;
 
 // warna chip riwayat: >=85 hijau, >=70 biru, >=50 kuning, selain itu merah
@@ -43,26 +50,63 @@ const scoreTone = (v) =>
         ? { bg: "#fff3dc", fg: "#9a5b00" }
         : { bg: "#fdecec", fg: "#b42318" };
 
+// format details baru = daftar hari input daily { date, overtime, score, segments }
+const isDailyDetail = (d) => d && typeof d === "object" && "date" in d;
+
+// segments boleh berupa array rincian segment (baru) atau angka jumlah (lama)
+const segmentList = (d) => (Array.isArray(d.segments) ? d.segments : []);
+const segmentCount = (d) =>
+  Array.isArray(d.segments) ? d.segments.length : Number(d.segments) || 0;
+
+// tanggal siap dari lapangan / tanggal selesai per segment (nama field dibuat toleran)
+// fieldMap = { "spk|work_order": tanggal Finish terakhir } dari tabel field_daily_reports
+const segFieldDate = (s, fieldMap = {}) =>
+  s?.field_date ??
+  s?.start_date ??
+  s?.ready_date ??
+  s?.siap_date ??
+  fieldMap[`${s?.spk_number ?? s?.spk_no}|${s?.work_order}`] ??
+  null;
+const segFinishDate = (s) => s?.finish_date ?? s?.admin_finish_date ?? null;
+
+// tanggal siap dari lapangan untuk satu hari daily (gabungan unik dari semua segment)
+const dailyFieldDates = (d, fieldMap) => {
+  const dates = new Set();
+  if (d.field_date) dates.add(String(d.field_date).slice(0, 10));
+  segmentList(d).forEach((s) => {
+    const v = segFieldDate(s, fieldMap);
+    if (v) dates.add(String(v).slice(0, 10));
+  });
+  return [...dates].sort();
+};
+
 /* ---------------- DETAIL SATU ORANG (BULANAN) ---------------- */
 
-function Detail({ row, history, role }) {
-  const segments = Array.isArray(row.details) ? row.details : [];
-  const startLabel = role === "DRAFTER" ? "Selesai oleh admin" : "Selesai di lapangan";
-  const endLabel = role === "DRAFTER" ? "Selesai oleh drafter" : "Selesai oleh admin";
+function Detail({ row, history, role, fieldMap }) {
+  const rawDetails = Array.isArray(row.details) ? row.details : [];
+  const dailies = rawDetails.filter(isDailyDetail);
+  const isLegacy = rawDetails.length > 0 && dailies.length === 0;
+
+  const overtimeDays = Number(row.holiday_days_worked) || 0;
+  const bonus = Number(row.holiday_bonus) || 0;
+
+  const fieldLabel = role === "DRAFTER" ? "Selesai oleh admin" : "Siap dari lapangan";
+  const finishLabel = role === "DRAFTER" ? "Selesai oleh drafter" : "Selesai oleh admin";
 
   return (
     <div style={{ display: "grid", gap: 16 }}>
-      <div style={{ fontSize: 13, color: "#3b4557" }}>
-        <strong>Rumus:</strong> 70% kecepatan report + 30% kehadiran + bonus libur
+      <div style={{ fontSize: 13, color: "#3b4557", lineHeight: 1.6 }}>
+        <strong>Rumus:</strong> 70% kecepatan (rata-rata nilai harian) + 30% kehadiran
+        + bonus lembur (+10 per hari lembur, tanpa batas 100)
         {row.speed_score == null &&
-          " (belum ada segment yang dinilai, jadi hanya kehadiran + bonus)"}
+          " (belum ada daily yang dinilai, jadi hanya kehadiran + bonus)"}
         . Hadir <strong>{row.days_present}</strong> dari{" "}
         <strong>{row.working_days}</strong> hari kerja
-        {row.holiday_days_worked > 0 && (
+        {overtimeDays > 0 && (
           <>
             {" "}
-            · lapor di <strong>{row.holiday_days_worked}</strong> hari libur/akhir
-            pekan (bonus +{fmt(row.holiday_bonus, 0)})
+            · lembur <strong>{overtimeDays}</strong> hari (Sabtu/Minggu/tanggal
+            merah), bonus +{fmt(bonus, 0)}
           </>
         )}
         . Terakhir dihitung {fmtDateTime(row.calculated_at)}.
@@ -70,49 +114,117 @@ function Detail({ row, history, role }) {
 
       <div>
         <div style={{ fontWeight: 600, fontSize: 13, marginBottom: 6 }}>
-          Rincian segment ({row.segments_scored} dinilai dari {row.segments_total})
+          Rincian nilai harian ({row.segments_scored} hari masuk rata-rata dari{" "}
+          {row.segments_total} hari input daily)
         </div>
 
-        {segments.length === 0 ? (
+        {isLegacy ? (
           <p className="sp-perf-empty" style={{ padding: 12 }}>
-            {role === "DRAFTER"
-              ? "Belum ada segment yang selesai di admin pada periode ini."
-              : "Belum ada segment yang selesai di lapangan pada periode ini."}
+            Riwayat ini dihitung dengan rumus lama (per segment). Rincian harian
+            akan muncul setelah daily berikutnya dikirim.
+          </p>
+        ) : dailies.length === 0 ? (
+          <p className="sp-perf-empty" style={{ padding: 12 }}>
+            Belum ada daily yang diinput pada periode ini.
           </p>
         ) : (
           <div className="sp-perf-scroll">
             <table className="sp-perf-table">
               <thead>
                 <tr>
-                  <th>SPK</th>
-                  <th>Work order</th>
-                  <th>{startLabel}</th>
-                  <th>{endLabel}</th>
-                  <th>Hari kerja</th>
-                  <th>Nilai</th>
+                  <th>Tanggal daily</th>
+                  <th>Hari</th>
+                  <th>Jenis</th>
+                  <th>{fieldLabel}</th>
+                  <th>Segment dinilai</th>
+                  <th>Nilai harian</th>
                   <th>Keterangan</th>
                 </tr>
               </thead>
               <tbody>
-                {segments.map((s, i) => (
-                  <tr key={`${s.spk_number}-${s.work_order}-${i}`}>
-                    <td>{s.spk_number}</td>
-                    <td>{s.work_order}</td>
-                    <td>{fmtDate(s.start_date ?? s.field_date)}</td>
-                    <td>
-                      {s.done ? fmtDate(s.finish_date ?? s.admin_finish_date) : "Belum"}
-                    </td>
-                    <td>{s.working_days}</td>
-                    <td>{s.obstacle ? "-" : s.score}</td>
-                    <td>
-                      {s.obstacle
-                        ? "Kendala lapangan (tidak mengurangi nilai)"
-                        : s.done
-                          ? "Selesai"
-                          : "Belum dikerjakan, umur terus dihitung"}
-                    </td>
-                  </tr>
-                ))}
+                {dailies.map((d) => {
+                  const segs = segmentList(d);
+                  const fieldDates = dailyFieldDates(d, fieldMap);
+
+                  return (
+                    <Fragment key={d.date}>
+                      <tr>
+                        <td>{fmtDate(d.date)}</td>
+                        <td>{dayName(d.date)}</td>
+                        <td>
+                          {d.overtime ? (
+                            <span className="sp-perf-badge sp-perf-badge-ot">Lembur</span>
+                          ) : (
+                            <span className="sp-perf-badge">Hari kerja</span>
+                          )}
+                        </td>
+                        <td>
+                          {fieldDates.length === 0
+                            ? "-"
+                            : fieldDates.map(fmtDate).join(", ")}
+                        </td>
+                        <td>{segmentCount(d)}</td>
+                        <td>{d.score == null ? "-" : fmt(d.score, 2)}</td>
+                        <td>
+                          {d.overtime
+                            ? d.score != null
+                              ? "Lembur: +10 poin, segment Finish ikut dirata-rata kecepatan"
+                              : "Lembur: +10 poin, tidak ada segment Finish sehingga tidak masuk rata-rata"
+                            : d.score == null
+                              ? "Tidak ada segment yang dinilai (kendala lapangan / belum mulai)"
+                              : "Masuk rata-rata kecepatan"}
+                        </td>
+                      </tr>
+
+                      {segs.length > 0 && (
+                        <tr className="sp-perf-seg-row">
+                          <td colSpan={7}>
+                            <table className="sp-perf-table sp-perf-subtable">
+                              <thead>
+                                <tr>
+                                  <th>SPK</th>
+                                  <th>Work order</th>
+                                  <th>{fieldLabel}</th>
+                                  <th>{finishLabel}</th>
+                                  <th>Hari kerja</th>
+                                  <th>Nilai</th>
+                                  <th>Keterangan</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {segs.map((s, i) => (
+                                  <tr key={`${d.date}-${s.spk_number}-${s.work_order}-${i}`}>
+                                    <td>{s.spk_number ?? "-"}</td>
+                                    <td>{s.work_order ?? "-"}</td>
+                                    <td>{fmtDate(segFieldDate(s, fieldMap))}</td>
+                                    <td>
+                                      {segFinishDate(s) || s.done
+                                        ? fmtDate(segFinishDate(s))
+                                        : "Belum"}
+                                    </td>
+                                    <td>{s.working_days ?? "-"}</td>
+                                    <td>
+                                      {s.obstacle || s.score == null
+                                        ? "-"
+                                        : fmt(s.score, 2)}
+                                    </td>
+                                    <td>
+                                      {s.obstacle
+                                        ? "Kendala lapangan (tidak mengurangi nilai)"
+                                        : s.done
+                                          ? "Selesai"
+                                          : "Belum dikerjakan, umur terus dihitung"}
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </td>
+                        </tr>
+                      )}
+                    </Fragment>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -165,8 +277,9 @@ export default function AdminPerformance({
   const [period, setPeriod] = useState("");
   const [search, setSearch] = useState("");
   const [activeTab, setActiveTab] = useState("monthly");
-  const [open, setOpen] = useState(null); // no_batch yang rincian segment-nya terbuka
+  const [open, setOpen] = useState(null); // no_batch yang rincian hariannya terbuka
   const [positions, setPositions] = useState({}); // no_batch -> employee_position (huruf besar)
+  const [fieldMap, setFieldMap] = useState({}); // "spk|work_order" -> tanggal Finish terakhir di lapangan
 
   const roleLabel = role === "DRAFTER" ? "drafter" : "admin";
 
@@ -214,6 +327,39 @@ export default function AdminPerformance({
       active = false;
     };
   }, []);
+
+  // tanggal siap dari lapangan = report_date laporan lapangan berstatus Finish
+  // (dibaca per 1000 baris supaya tidak terpotong batas bawaan Supabase)
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      const map = {};
+      const pageSize = 1000;
+      for (let from = 0; ; from += pageSize) {
+        const { data, error: fieldError } = await supabase
+          .from("field_daily_reports")
+          .select("spk_no, work_order, report_date")
+          .eq("status", "Finish")
+          .order("report_date", { ascending: true })
+          .range(from, from + pageSize - 1);
+
+        if (!active) return;
+        if (fieldError) return;
+
+        (data ?? []).forEach((f) => {
+          const k = `${f.spk_no}|${f.work_order}`;
+          const d = String(f.report_date).slice(0, 10);
+          if (!map[k] || d > map[k]) map[k] = d; // ambil tanggal Finish terakhir
+        });
+
+        if (!data || data.length < pageSize) break;
+      }
+      if (active) setFieldMap(map);
+    })();
+    return () => {
+      active = false;
+    };
+  }, [onRefreshKey]);
 
   const nameOf = useCallback(
     (batch) => employeeMap[String(batch)]?.name ?? batch,
@@ -302,7 +448,8 @@ export default function AdminPerformance({
           total_performance: 0,
           total_months: 0,
           total_days_present: 0,
-          total_segments_scored: 0,
+          total_overtime_days: 0,
+          total_dailies_scored: 0,
           monthly_details: [],
         });
       }
@@ -311,7 +458,8 @@ export default function AdminPerformance({
       item.total_performance += Number(r.final_score) || 0; // jumlah nilai tiap bulan
       item.total_months += 1;
       item.total_days_present += Number(r.days_present) || 0;
-      item.total_segments_scored += Number(r.segments_scored) || 0;
+      item.total_overtime_days += Number(r.holiday_days_worked) || 0;
+      item.total_dailies_scored += Number(r.segments_scored) || 0;
       item.monthly_details.push({
         period: r.period_month,
         final_score: Number(r.final_score) || 0,
@@ -359,9 +507,12 @@ export default function AdminPerformance({
         <div>
           <h3>{title}</h3>
           <p>
-            Nilai performa = 70% kecepatan report + 30% kehadiran + bonus libur.
-            Setiap hari Sabtu/Minggu/libur yang ada daily mendapat tambahan 10 poin.
-            Dinilai per bulan dan otomatis tercatat setiap {roleLabel} mengirim daily.
+            Nilai performa bulanan = 70% kecepatan + 30% kehadiran + bonus lembur.
+            Kecepatan adalah rata-rata nilai harian (maks 100 per hari) dari hari
+            kerja yang ada daily. Setiap hari lembur (Sabtu/Minggu/tanggal merah)
+            yang ada daily menambah 10 poin di akhir, dan nilai bulanan tidak
+            dibatasi 100. Dinilai per bulan dan otomatis tercatat setiap{" "}
+            {roleLabel} mengirim daily.
           </p>
         </div>
       </div>
@@ -456,8 +607,8 @@ export default function AdminPerformance({
                       <th>Nama</th>
                       <th>Kecepatan (70%)</th>
                       <th>Kehadiran (30%)</th>
-                      <th>Bonus libur</th>
-                      <th>Segment</th>
+                      <th>Bonus lembur</th>
+                      <th>Daily dinilai</th>
                       <th>Hari kerja hadir</th>
                       <th>Performa Bulanan</th>
                     </tr>
@@ -473,7 +624,11 @@ export default function AdminPerformance({
                     ) : (
                       visible.map((r, i) => {
                         const isOpen = open === r.no_batch;
-                        const score = Math.min(Math.max(Number(r.final_score) || 0, 0), 100);
+                        const finalScore = Number(r.final_score) || 0;
+                        // bar penuh di 100; nilai di atas 100 (karena bonus lembur) ditandai warna lain
+                        const barWidth = Math.min(Math.max(finalScore, 0), 100);
+                        const overflow = finalScore > 100;
+                        const overtimeDays = Number(r.holiday_days_worked) || 0;
 
                         return (
                           <Fragment key={`${r.no_batch}-${r.period_month}`}>
@@ -496,7 +651,14 @@ export default function AdminPerformance({
                               <td>{r.speed_score == null ? "-" : fmt(r.speed_score, 2)}</td>
                               <td>{fmt(r.attendance_score, 2)}</td>
                               <td>
-                                {r.holiday_bonus > 0 ? `+${fmt(r.holiday_bonus, 0)}` : "-"}
+                                {r.holiday_bonus > 0 ? (
+                                  <>
+                                    +{fmt(r.holiday_bonus, 0)}
+                                    <div className="sp-muted">{overtimeDays} hari lembur</div>
+                                  </>
+                                ) : (
+                                  "-"
+                                )}
                               </td>
                               <td>
                                 {r.segments_scored}/{r.segments_total}
@@ -506,7 +668,10 @@ export default function AdminPerformance({
                               </td>
                               <td>
                                 <div className="sp-perf-bar">
-                                  <span style={{ width: `${score}%` }} />
+                                  <span
+                                    className={overflow ? "sp-perf-bar-over" : ""}
+                                    style={{ width: `${barWidth}%` }}
+                                  />
                                 </div>
                                 <strong>{fmt(r.final_score, 2)}</strong>
                               </td>
@@ -518,6 +683,7 @@ export default function AdminPerformance({
                                   <Detail
                                     row={r}
                                     role={role}
+                                    fieldMap={fieldMap}
                                     history={roleRecords.filter(
                                       (h) =>
                                         h.no_batch === r.no_batch &&
@@ -562,7 +728,7 @@ export default function AdminPerformance({
 
               <div className="sp-perf-note">
                 Ranking berdasarkan penjumlahan nilai performance bulanan seluruh
-                periode yang tersedia.
+                periode yang tersedia (sudah termasuk bonus lembur).
               </div>
 
               <div className="sp-perf-scroll">
@@ -572,8 +738,9 @@ export default function AdminPerformance({
                       <th>Peringkat</th>
                       <th>Nama</th>
                       <th>Jumlah Bulan</th>
-                      <th>Total Segment Dinilai</th>
+                      <th>Total Daily Dinilai</th>
                       <th>Total Hari Hadir</th>
+                      <th>Total Hari Lembur</th>
                       <th>Total Performance</th>
                     </tr>
                   </thead>
@@ -581,7 +748,7 @@ export default function AdminPerformance({
                   <tbody>
                     {cumulativeRows.length === 0 ? (
                       <tr>
-                        <td colSpan={6} className="sp-perf-empty">
+                        <td colSpan={7} className="sp-perf-empty">
                           Belum ada data performance kumulatif.
                         </td>
                       </tr>
@@ -596,8 +763,9 @@ export default function AdminPerformance({
                             <div className="sp-muted">{r.no_batch}</div>
                           </td>
                           <td>{r.total_months}</td>
-                          <td>{r.total_segments_scored}</td>
+                          <td>{r.total_dailies_scored}</td>
                           <td>{r.total_days_present}</td>
+                          <td>{r.total_overtime_days}</td>
                           <td>
                             <strong>{fmt(r.total_performance, 2)}</strong>
                           </td>
@@ -629,7 +797,7 @@ export default function AdminPerformance({
                               <th>Bulan</th>
                               <th>Kecepatan</th>
                               <th>Kehadiran</th>
-                              <th>Bonus libur</th>
+                              <th>Bonus lembur</th>
                               <th>Performance</th>
                             </tr>
                           </thead>
@@ -676,7 +844,8 @@ export default function AdminPerformance({
           margin:0;
           font-size:13px;
           color:#5b6573;
-          max-width:520px;
+          max-width:620px;
+          line-height:1.5;
         }
 
         .sp-perf-tools {
@@ -781,6 +950,34 @@ export default function AdminPerformance({
           font-size:12px;
         }
 
+        .sp-perf-seg-row > td {
+          padding:0 0 0 24px;
+          background:#fafbfd;
+          white-space:normal;
+        }
+
+        .sp-perf-subtable {
+          font-size:12px;
+        }
+
+        .sp-perf-subtable thead th {
+          background:#f0f3f8;
+        }
+
+        .sp-perf-badge {
+          display:inline-block;
+          padding:2px 8px;
+          border-radius:99px;
+          font-size:12px;
+          background:#eef1f5;
+          color:#3b4557;
+        }
+
+        .sp-perf-badge-ot {
+          background:#fff3dc;
+          color:#9a5b00;
+        }
+
         .sp-perf-expand {
           border:0;
           background:transparent;
@@ -811,6 +1008,10 @@ export default function AdminPerformance({
           display:block;
           height:100%;
           background:#0d6efd;
+        }
+
+        .sp-perf-bar span.sp-perf-bar-over {
+          background:#14a05a;
         }
 
         .sp-perf-empty {

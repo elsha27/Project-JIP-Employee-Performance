@@ -6,11 +6,10 @@ import { supabase } from "../../lib/supabase";
 import { calculateAndSavePerformance } from "../../lib/stagePerformance";
 import "../../../public/assets/css/main.css";
 
-const STATUS_LIST = ["Finish", "Continue", "Partial", "Revisi"];
+const STATUS_LIST = ["Finish", "Continue"];
 const KATEGORI_LAIN = [
   "Copy data tim lapangan",
   "Copy data logger",
-  "Sosialisasi",
   "Lainnya",
 ];
 
@@ -75,6 +74,8 @@ function FormDailyOffice() {
   const [segmentList, setSegmentList] = useState([]);
   // total joint yang sudah diinput lapangan per (SPK + work order)
   const [fieldJoints, setFieldJoints] = useState({});
+  // true kalau lapangan sudah menginput status Finish pada (SPK + work order)
+  const [fieldFinished, setFieldFinished] = useState({});
   // peran yang dimiliki user: ADMIN dan/atau DRAFTER (daily disimpan di tabel yang sama)
   const [myRoles, setMyRoles] = useState(["ADMIN"]);
   const [reportRole, setReportRole] = useState("ADMIN");
@@ -106,21 +107,26 @@ function FormDailyOffice() {
         setSegmentList(segmentData ?? []);
       }
 
-      // Mengambil joint yang sudah diinput lapangan (batas untuk admin)
+      // Mengambil joint & status yang sudah diinput lapangan (batas untuk admin)
       const { data: fieldData, error: fieldError } = await supabase
         .from("field_daily_reports")
-        .select("spk_no, work_order, total_joints");
+        .select("spk_no, work_order, total_joints, status");
 
       if (fieldError) {
         console.error("Gagal mengambil data lapangan:", fieldError.message);
       } else {
         const map = {};
+        const finished = {};
         (fieldData ?? []).forEach((r) => {
           if (!r.spk_no || !r.work_order) return;
           const k = fieldKey(r.spk_no, r.work_order);
           map[k] = (map[k] ?? 0) + (Number(r.total_joints) || 0);
+          if (String(r.status ?? "").trim().toLowerCase() === "finish") {
+            finished[k] = true;
+          }
         });
         setFieldJoints(map);
+        setFieldFinished(finished);
       }
 
       // Mengambil data karyawan yang sedang login
@@ -220,6 +226,11 @@ function FormDailyOffice() {
       ? countJoints(myRanges[fieldKey(spkId, segmentId)] ?? [])
       : 0;
 
+  // Admin hanya boleh memilih status Finish kalau lapangan sudah Finish di segment itu.
+  // Peran DRAFTER tidak dibatasi di sini.
+  const canFinish = (spkId, segmentId) =>
+    reportRole !== "ADMIN" || fieldFinished[fieldKey(spkId, segmentId)] === true;
+
   /* ---------- SPK & segment ---------- */
   const updateSpk = (i, spkId) =>
     setSpkBlocks((blocks) =>
@@ -235,6 +246,8 @@ function FormDailyOffice() {
                 segmentId: "",
                 jointDari: "",
                 jointSampai: "",
+                // Finish tidak boleh tertinggal saat segment direset
+                status: s.status === "Finish" ? "" : s.status,
               })),
             },
       ),
@@ -261,11 +274,16 @@ function FormDailyOffice() {
     // pilih segment -> rentang joint dari lapangan langsung ditampilkan
     // (admin boleh menguranginya, tidak boleh melebihinya)
     if (name === "segmentId") {
-      const max = value ? fieldJoints[fieldKey(spkBlocks[i].spkId, value)] : undefined;
+      const spkId = spkBlocks[i].spkId;
+      const currentStatus = spkBlocks[i].segments[j].status;
+      const max = value ? fieldJoints[fieldKey(spkId, value)] : undefined;
       patchSegment(i, j, {
         segmentId: value,
         jointDari: max ? "1" : "",
         jointSampai: max ? String(max) : "",
+        // kalau segment baru belum Finish di lapangan, status Finish dikosongkan
+        status:
+          currentStatus === "Finish" && !canFinish(spkId, value) ? "" : currentStatus,
       });
       return;
     }
@@ -313,6 +331,9 @@ function FormDailyOffice() {
 
         if (max === undefined) {
           return "Segment yang dipilih belum diinput oleh lapangan.";
+        }
+        if (s.status === "Finish" && !canFinish(b.spkId, s.segmentId)) {
+          return "Status Finish tidak bisa dipilih karena lapangan belum Finish di segment ini.";
         }
         if (
           s.jointDari &&
@@ -670,11 +691,30 @@ function FormDailyOffice() {
                               >
                                 <option value="">Pilih status</option>
                                 {STATUS_LIST.map((s) => (
-                                  <option key={s} value={s}>
+                                  <option
+                                    key={s}
+                                    value={s}
+                                    disabled={
+                                      s === "Finish" &&
+                                      !canFinish(block.spkId, seg.segmentId)
+                                    }
+                                  >
                                     {s}
                                   </option>
                                 ))}
                               </select>
+                              {seg.segmentId &&
+                                !canFinish(block.spkId, seg.segmentId) && (
+                                  <small
+                                    style={{
+                                      display: "block",
+                                      marginTop: 4,
+                                      opacity: 0.75,
+                                    }}
+                                  >
+                                    Tim lapangan belum Finish di segment ini.
+                                  </small>
+                                )}
                             </label>
 
                             <label className="df-field">
@@ -689,7 +729,7 @@ function FormDailyOffice() {
                               {before > 0 && (
                                 <small style={{ display: "block", marginTop: 4, opacity: 0.75 }}>
                                   Sudah dikerjakan di daily sebelumnya: {before}
-                                  {fieldMax ? ` dari ${fieldMax}` : ""} joint (progress dihitung kumulatif).
+                                  {fieldMax ? ` dari ${fieldMax}` : ""} joint.
                                 </small>
                               )}
                             </label>
@@ -874,7 +914,7 @@ function FormDailyOffice() {
                   <textarea
                     name="catatan"
                     rows="4"
-                    placeholder="Contoh: kendala akses area, pekerjaan tertunda, atau catatan penting lainnya."
+                    placeholder="....."
                     value={header.catatan}
                     onChange={onHeader}
                   ></textarea>

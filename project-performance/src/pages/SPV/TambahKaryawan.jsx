@@ -73,7 +73,7 @@ function RelasiPmcow({ employees, adminBatch, drafterBatch, onChange }) {
     <>
       <div className="mb-3">
         <label className="form-label">
-          Admin yang memegang <span className="text-danger">*</span>
+          Admin<span className="text-danger">*</span>
         </label>
         <select
           className="form-select"
@@ -105,7 +105,7 @@ function RelasiPmcow({ employees, adminBatch, drafterBatch, onChange }) {
           {drafters.map((d) => (
             <option key={d.no_batch} value={d.no_batch}>
               {optionLabel(d)}
-              {posOf(d) === "ADMIN" ? " - Admin" : ""}
+              {posOf(d) === "ADMIN" ? " " : ""}
             </option>
           ))}
         </select>
@@ -434,7 +434,6 @@ export function EditKaryawan({ employee, employees = [], onSuccess, onCancel }) 
         <div className="mb-3">
           <label className="form-label">Email</label>
           <input type="text" className="form-control" value={employee.email ?? "-"} disabled />
-          <small className="text-muted">Email terhubung ke akun login, jadi tidak diubah di sini.</small>
         </div>
 
         <div className="mb-3">

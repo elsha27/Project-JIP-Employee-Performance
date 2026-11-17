@@ -158,23 +158,7 @@ export default function DataTable({ columns, rows, emptyText, rowKey, renderDeta
             ))}
           </select>
         );
-      case "number":
-        return (
-          <div className="sp-range">
-            <input
-              type="number"
-              placeholder="Min"
-              value={f?.from ?? ""}
-              onChange={(e) => setRange(c.key, "from", e.target.value)}
-            />
-            <input
-              type="number"
-              placeholder="Maks"
-              value={f?.to ?? ""}
-              onChange={(e) => setRange(c.key, "to", e.target.value)}
-            />
-          </div>
-        );
+      
       case "date":
       case "time":
         return (

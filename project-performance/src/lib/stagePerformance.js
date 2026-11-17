@@ -9,7 +9,19 @@ import { supabase } from "./supabase";
    - DRAFTER : hitungan mulai saat admin input daily dengan segment Finish,
                selesai saat drafter input daily dengan segment Finish.
 
-   Nilai (0-100) = Kecepatan (70%) + Kehadiran (30%) + Bonus libur
+   Nilai bulanan = Kecepatan (70%) + Kehadiran (30%) + Bonus lembur
+   - Kecepatan  : rata-rata nilai harian (tiap hari input daily, maks 100)
+                  Daily di hari kerja: semua segment dinilai.
+                  Daily di Sabtu/Minggu/tanggal merah: hanya segment Finish yang
+                  dinilai, dan hari itu ikut dirata-rata kalau ada segment Finish.
+   - Hari pengerjaan: hari kerja setelah tanggal mulai sampai tanggal daily.
+                  Kalau tanggal daily jatuh di Sabtu/Minggu/tanggal merah, hari
+                  itu tetap dihitung 1 hari (Rabu -> Sabtu = 3 hari), sedangkan
+                  Sabtu/Minggu di tengah rentang tidak dihitung
+                  (Rabu -> Selasa depan = 4 hari).
+   - Kehadiran  : hari kerja (Senin-Jumat bukan libur) yang ada daily, maks 100
+   - Bonus lembur: +10 per hari Sabtu/Minggu/tanggal merah yang ada daily,
+                   ditambahkan di akhir dan TIDAK dibatasi 100
 
    Peran (ADMIN / DRAFTER) mengikuti employees.employee_position dan
    dikirim dari form daily. Tabel daily_report_admin TIDAK perlu kolom role.
@@ -18,7 +30,7 @@ import { supabase } from "./supabase";
 /* ---------- konfigurasi ---------- */
 export const WEIGHT_SPEED = 0.7;
 export const WEIGHT_ATTENDANCE = 0.3;
-export const BONUS_PER_HOLIDAY = 10; // per hari Sabtu/Minggu/libur yang dilaporkan
+export const OVERTIME_BONUS_POINTS = 10; // per hari Sabtu/Minggu/tanggal merah yang dilaporkan
 
 // batas hari kerja -> nilai
 const SPEED_TIERS = [
@@ -80,6 +92,13 @@ export const workingDaysInRange = (first, last, holidays) => {
   return n;
 };
 
+// hari pengerjaan segment: hari kerja setelah start sampai end. Kalau end jatuh
+// di Sabtu/Minggu/tanggal merah, hari end itu tetap dihitung 1 hari.
+export const processingDays = (start, end, holidays) => {
+  if (end <= start) return 0;
+  return workingDaysBetween(start, end, holidays) + (isWorkingISO(end, holidays) ? 0 : 1);
+};
+
 /* =====================================================================
    PERHITUNGAN MURNI (tanpa database)
    starts    : saat hitungan dimulai per segment
@@ -109,53 +128,65 @@ export function computeStagePerformance({ starts, ownRows, holidays, triggerDate
     }
   });
 
-  const ownByKey = {};
+  // segment yang ada kendala lapangan -> tidak mengurangi nilai
+  const obstacleKeys = new Set(
+    ownRows
+      .filter((r) => r.field_obstacle === true && r.spk_number && r.work_order)
+      .map((r) => keyOf(r.spk_number, r.work_order)),
+  );
+
+  // daily bulan ini, dikelompokkan per tanggal
+  const rowsByDate = {};
   ownRows.forEach((r) => {
-    if (!r.spk_number || !r.work_order) return;
-    const k = keyOf(r.spk_number, r.work_order);
-    if (!ownByKey[k]) ownByKey[k] = [];
-    ownByKey[k].push(r);
+    const d = day10(r.report_date);
+    if (d < monthStart || d > asOf) return;
+    if (!rowsByDate[d]) rowsByDate[d] = [];
+    rowsByDate[d].push(r);
   });
 
-  /* ---- A. kecepatan per segment ---- */
-  const segments = [];
-  Object.entries(startByKey).forEach(([k, f]) => {
-    if (f.date > asOf) return; // belum ada pada periode ini
+  /* ---- A. nilai kecepatan per hari input daily (maks 100) ---- */
+  const dailies = [];
+  Object.keys(rowsByDate)
+    .sort()
+    .forEach((date) => {
+      const overtime = !isWorkingISO(date, holidays);
+      const seen = new Set();
+      const scores = [];
 
-    const rows = ownByKey[k] || [];
-    const obstacle = rows.some((r) => r.field_obstacle === true); // kendala lapangan
-    const finishDates = rows
-      .filter((r) => r.status_report === "Finish" && day10(r.report_date) <= asOf)
-      .map((r) => day10(r.report_date))
-      .sort();
+      rowsByDate[date].forEach((r) => {
+        if (!r.spk_number || !r.work_order) return;
+        // daily di akhir pekan/libur: hanya segment Finish yang dinilai
+        if (overtime && r.status_report !== "Finish") return;
+        const k = keyOf(r.spk_number, r.work_order);
+        if (seen.has(k) || obstacleKeys.has(k)) return;
+        seen.add(k);
 
-    let end = null;
-    let done = false;
-    if (finishDates.length) {
-      end = finishDates[finishDates.length - 1]; // Finish terakhir
-      done = true;
-      if (end < monthStart) return; // sudah dinilai di bulan sebelumnya
-    } else {
-      end = asOf; // belum dikerjakan: umur dihitung sampai hari ini
-    }
+        const st = startByKey[k];
+        if (!st || st.date > date) return; // belum mulai pada tanggal itu
 
-    const days = workingDaysBetween(f.date, end, holidays);
-    segments.push({
-      spk_number: f.spk,
-      work_order: f.work_order,
-      start_date: f.date,
-      finish_date: done ? end : null,
-      done,
-      working_days: days,
-      score: speedScore(days),
-      obstacle, // true -> tidak mengurangi nilai
+        scores.push(speedScore(processingDays(st.date, date, holidays)));
+      });
+
+      const score = scores.length
+        ? Math.min(100, scores.reduce((a, b) => a + b, 0) / scores.length)
+        : null;
+
+      dailies.push({
+        date,
+        overtime,
+        score: score == null ? null : round2(score),
+        segments: scores.length,
+      });
     });
-  });
 
-  const scored = segments.filter((s) => !s.obstacle);
-  const speed = scored.length ? scored.reduce((a, s) => a + s.score, 0) / scored.length : null;
+  // rata-rata dari semua hari yang punya nilai: hari kerja, dan hari lembur
+  // yang ada segment Finish (hari lembur tanpa Finish hanya memberi bonus)
+  const scoredDailies = dailies.filter((d) => d.score != null);
+  const speed = scoredDailies.length
+    ? scoredDailies.reduce((a, d) => a + d.score, 0) / scoredDailies.length
+    : null;
 
-  /* ---- B. kehadiran & C. bonus libur ---- */
+  /* ---- B. kehadiran & C. bonus lembur ---- */
   const presentDates = new Set(
     ownRows
       .map((r) => day10(r.report_date))
@@ -169,12 +200,12 @@ export function computeStagePerformance({ starts, ownRows, holidays, triggerDate
   });
   const workingDays = workingDaysInRange(monthStart, asOf, holidays);
   const attendance = workingDays > 0 ? Math.min(100, (presentWorking / workingDays) * 100) : 100;
-  const bonus = holidayWorked * BONUS_PER_HOLIDAY;
+  const bonus = holidayWorked * OVERTIME_BONUS_POINTS;
 
-  /* ---- nilai akhir ---- */
-  // kalau belum ada segment yang dinilai, kehadiran jadi satu-satunya komponen
+  /* ---- nilai akhir: bonus ditambah di akhir, tanpa cap 100 ---- */
+  // kalau belum ada daily yang dinilai, kehadiran jadi satu-satunya komponen
   const base = speed == null ? attendance : speed * WEIGHT_SPEED + attendance * WEIGHT_ATTENDANCE;
-  const finalScore = Math.min(100, base + bonus);
+  const finalScore = base + bonus;
 
   return {
     periodMonth: monthKey,
@@ -182,12 +213,12 @@ export function computeStagePerformance({ starts, ownRows, holidays, triggerDate
     attendanceScore: round2(attendance),
     holidayBonus: bonus,
     finalScore: round2(finalScore),
-    segmentsTotal: segments.length,
-    segmentsScored: scored.length,
+    segmentsTotal: dailies.length, // jumlah hari input daily
+    segmentsScored: scoredDailies.length, // hari yang ikut dirata-rata
     daysPresent: presentWorking,
     workingDays,
     holidayDaysWorked: holidayWorked,
-    segments,
+    dailies,
   };
 }
 
@@ -301,7 +332,7 @@ export async function calculateAndSavePerformance(batch, role, triggerDate) {
     days_present: result.daysPresent,
     working_days: result.workingDays,
     holiday_days_worked: result.holidayDaysWorked,
-    details: result.segments,
+    details: result.dailies,
   };
 
   let { error: insertError } = await supabase

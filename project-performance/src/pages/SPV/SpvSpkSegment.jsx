@@ -1,6 +1,10 @@
+
 import { useMemo, useState } from "react";
 import { supabase } from "../../lib/supabase";
 import DataTable, { toLocalDate, fmtDate, fmtDateTime } from "./SpvDataTable";
+
+// pilihan status segment
+const STATUS_SEGMENT = ["ON GOING", "FINISH", "ON HOLD"];
 
 /* ---------- modal sederhana ---------- */
 function Modal({ title, onClose, children }) {
@@ -30,10 +34,12 @@ function SpkForm({ onClose, onSaved }) {
   const submit = async (e) => {
     e.preventDefault();
     setError("");
+
     if (f.open_spk && f.close_spk && f.close_spk < f.open_spk) {
       setError("Close SPK tidak boleh lebih awal dari Open SPK.");
       return;
     }
+
     setSaving(true);
     const { error: insertError } = await supabase.from("spk").insert([
       {
@@ -43,6 +49,7 @@ function SpkForm({ onClose, onSaved }) {
       },
     ]);
     setSaving(false);
+
     if (insertError) {
       setError(
         insertError.code === "23505"
@@ -51,6 +58,7 @@ function SpkForm({ onClose, onSaved }) {
       );
       return;
     }
+
     onSaved("SPK berhasil ditambahkan.");
   };
 
@@ -61,6 +69,7 @@ function SpkForm({ onClose, onSaved }) {
           <span>Nomor SPK *</span>
           <input type="number" name="spk_number" value={f.spk_number} onChange={set} required />
         </label>
+
         <div className="sp-form-grid">
           <label className="sp-field">
             <span>Open SPK</span>
@@ -71,8 +80,10 @@ function SpkForm({ onClose, onSaved }) {
             <input type="date" name="close_spk" value={f.close_spk} onChange={set} />
           </label>
         </div>
+
         {error && <div className="sp-alert sp-alert-error">{error}</div>}
       </div>
+
       <div className="sp-modal-foot">
         <button type="button" className="sp-btn sp-btn-outline" onClick={onClose}>
           Batal
@@ -94,21 +105,9 @@ function SegmentForm({ spkRecords, segments, onClose, onSaved }) {
     segment_desc: "",
     location: "",
     status: "ON GOING",
-    risk_category: "",
   });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-
-  const statusOptions = useMemo(
-    () => [...new Set(["ON GOING", ...segments.map((s) => s.status).filter(Boolean)])],
-    [segments],
-  );
-  const riskOptions = useMemo(
-    () => [
-      ...new Set(["HIGH", "MEDIUM", "LOW", ...segments.map((s) => s.risk_category).filter(Boolean)]),
-    ],
-    [segments],
-  );
 
   const set = (e) => setF((s) => ({ ...s, [e.target.name]: e.target.value }));
 
@@ -118,6 +117,7 @@ function SegmentForm({ spkRecords, segments, onClose, onSaved }) {
     const last = segments
       .filter((s) => String(s.spk_number) === spk)
       .reduce((max, s) => Math.max(max, Number(s.no_segment) || 0), 0);
+
     setF((s) => ({ ...s, spk_number: spk, no_segment: spk ? String(last + 1) : "" }));
   };
 
@@ -125,6 +125,7 @@ function SegmentForm({ spkRecords, segments, onClose, onSaved }) {
     e.preventDefault();
     setError("");
     setSaving(true);
+
     const { error: insertError } = await supabase.from("segments").insert([
       {
         work_order: Number(f.work_order),
@@ -132,11 +133,12 @@ function SegmentForm({ spkRecords, segments, onClose, onSaved }) {
         no_segment: Number(f.no_segment),
         segment_desc: f.segment_desc.trim(),
         location: f.location.trim() || null,
-        status: f.status.trim().toUpperCase() || null,
-        risk_category: f.risk_category.trim().toUpperCase() || null,
+        status: f.status,
       },
     ]);
+
     setSaving(false);
+
     if (insertError) {
       setError(
         insertError.code === "23505"
@@ -145,6 +147,7 @@ function SegmentForm({ spkRecords, segments, onClose, onSaved }) {
       );
       return;
     }
+
     onSaved("Segment berhasil ditambahkan.");
   };
 
@@ -162,6 +165,7 @@ function SegmentForm({ spkRecords, segments, onClose, onSaved }) {
             ))}
           </select>
         </label>
+
         <div className="sp-form-grid">
           <label className="sp-field">
             <span>Work order *</span>
@@ -172,42 +176,31 @@ function SegmentForm({ spkRecords, segments, onClose, onSaved }) {
             <input type="number" name="no_segment" min="1" value={f.no_segment} onChange={set} required />
           </label>
         </div>
+
         <label className="sp-field">
           <span>Deskripsi segment *</span>
           <input type="text" name="segment_desc" value={f.segment_desc} onChange={set} required />
         </label>
+
         <label className="sp-field">
           <span>Lokasi</span>
           <input type="text" name="location" value={f.location} onChange={set} />
         </label>
-        <div className="sp-form-grid">
-          <label className="sp-field">
-            <span>Status</span>
-            <input type="text" name="status" list="sp-status-list" value={f.status} onChange={set} />
-            <datalist id="sp-status-list">
-              {statusOptions.map((o) => (
-                <option key={o} value={o} />
-              ))}
-            </datalist>
-          </label>
-          <label className="sp-field">
-            <span>Kategori risiko</span>
-            <input
-              type="text"
-              name="risk_category"
-              list="sp-risk-list"
-              value={f.risk_category}
-              onChange={set}
-            />
-            <datalist id="sp-risk-list">
-              {riskOptions.map((o) => (
-                <option key={o} value={o} />
-              ))}
-            </datalist>
-          </label>
-        </div>
+
+        <label className="sp-field">
+          <span>Status *</span>
+          <select name="status" value={f.status} onChange={set} required>
+            {STATUS_SEGMENT.map((o) => (
+              <option key={o} value={o}>
+                {o}
+              </option>
+            ))}
+          </select>
+        </label>
+
         {error && <div className="sp-alert sp-alert-error">{error}</div>}
       </div>
+
       <div className="sp-modal-foot">
         <button type="button" className="sp-btn sp-btn-outline" onClick={onClose}>
           Batal
@@ -220,26 +213,304 @@ function SegmentForm({ spkRecords, segments, onClose, onSaved }) {
   );
 }
 
+/* ---------- form edit SPK ---------- */
+function EditSpkForm({ spk, onClose, onSaved }) {
+  const [f, setF] = useState({
+    open_spk: spk.open_spk ? String(spk.open_spk).slice(0, 10) : "",
+    close_spk: spk.close_spk ? String(spk.close_spk).slice(0, 10) : "",
+  });
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  const set = (e) => setF((s) => ({ ...s, [e.target.name]: e.target.value }));
+
+  const submit = async (e) => {
+    e.preventDefault();
+    setError("");
+
+    if (f.open_spk && f.close_spk && f.close_spk < f.open_spk) {
+      setError("Close SPK tidak boleh lebih awal dari Open SPK.");
+      return;
+    }
+
+    setSaving(true);
+    const { data, error: updateError } = await supabase
+      .from("spk")
+      .update({ open_spk: f.open_spk || null, close_spk: f.close_spk || null })
+      .eq("spk_number", spk.spk_number)
+      .select("spk_number");
+
+    setSaving(false);
+
+    if (updateError) {
+      setError("Gagal menyimpan perubahan: " + updateError.message);
+      return;
+    }
+
+    if (!data || data.length === 0) {
+      setError("Perubahan tidak tersimpan. Periksa policy UPDATE pada tabel spk.");
+      return;
+    }
+
+    onSaved(`SPK ${spk.spk_number} berhasil diperbarui.`);
+  };
+
+  return (
+    <form onSubmit={submit}>
+      <div className="sp-modal-body">
+        <label className="sp-field">
+          <span>Nomor SPK</span>
+          <input type="text" value={spk.spk_number} disabled />
+        </label>
+
+        <div className="sp-form-grid">
+          <label className="sp-field">
+            <span>Open SPK</span>
+            <input type="date" name="open_spk" value={f.open_spk} onChange={set} />
+          </label>
+          <label className="sp-field">
+            <span>Close SPK</span>
+            <input type="date" name="close_spk" value={f.close_spk} onChange={set} />
+          </label>
+        </div>
+
+        {error && <div className="sp-alert sp-alert-error">{error}</div>}
+      </div>
+
+      <div className="sp-modal-foot">
+        <button type="button" className="sp-btn sp-btn-outline" onClick={onClose}>
+          Batal
+        </button>
+        <button type="submit" className="sp-btn sp-btn-primary" disabled={saving}>
+          {saving ? "Menyimpan..." : "Simpan perubahan"}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+/* ---------- form edit segment ---------- */
+function EditSegmentForm({ segment, onClose, onSaved }) {
+  const [f, setF] = useState({
+    no_segment: segment.no_segment ?? "",
+    segment_desc: segment.segment_desc ?? "",
+    location: segment.location ?? "",
+    status: segment.status ?? "ON GOING",
+  });
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  // status lama yang tidak ada di daftar tetap ditampilkan supaya tidak kosong
+  const statusOptions = STATUS_SEGMENT.includes(f.status) ? STATUS_SEGMENT : [f.status, ...STATUS_SEGMENT];
+
+  const set = (e) => setF((s) => ({ ...s, [e.target.name]: e.target.value }));
+
+  const submit = async (e) => {
+    e.preventDefault();
+    setError("");
+    setSaving(true);
+
+    const { data, error: updateError } = await supabase
+      .from("segments")
+      .update({
+        no_segment: Number(f.no_segment),
+        segment_desc: String(f.segment_desc).trim(),
+        location: String(f.location).trim() || null,
+        status: f.status,
+      })
+      .eq("work_order", segment.work_order)
+      .select("work_order");
+
+    setSaving(false);
+
+    if (updateError) {
+      setError("Gagal menyimpan perubahan: " + updateError.message);
+      return;
+    }
+
+    if (!data || data.length === 0) {
+      setError("Perubahan tidak tersimpan. Periksa policy UPDATE pada tabel segments.");
+      return;
+    }
+
+    onSaved(`Segment ${segment.work_order} berhasil diperbarui.`);
+  };
+
+  return (
+    <form onSubmit={submit}>
+      <div className="sp-modal-body">
+        <div className="sp-form-grid">
+          <label className="sp-field">
+            <span>Nomor SPK</span>
+            <input type="text" value={segment.spk_number} disabled />
+          </label>
+          <label className="sp-field">
+            <span>Work order</span>
+            <input type="text" value={segment.work_order} disabled />
+          </label>
+        </div>
+
+
+        <label className="sp-field">
+          <span>No. segment *</span>
+          <input type="number" name="no_segment" min="1" value={f.no_segment} onChange={set} required />
+        </label>
+
+        <label className="sp-field">
+          <span>Deskripsi segment *</span>
+          <input type="text" name="segment_desc" value={f.segment_desc} onChange={set} required />
+        </label>
+
+        <label className="sp-field">
+          <span>Lokasi</span>
+          <input type="text" name="location" value={f.location} onChange={set} />
+        </label>
+
+        <label className="sp-field">
+          <span>Status *</span>
+          <select name="status" value={f.status} onChange={set} required>
+            {statusOptions.map((o) => (
+              <option key={o} value={o}>
+                {o}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        {error && <div className="sp-alert sp-alert-error">{error}</div>}
+      </div>
+
+      <div className="sp-modal-foot">
+        <button type="button" className="sp-btn sp-btn-outline" onClick={onClose}>
+          Batal
+        </button>
+        <button type="submit" className="sp-btn sp-btn-primary" disabled={saving}>
+          {saving ? "Menyimpan..." : "Simpan perubahan"}
+        </button>
+      </div>
+    </form>
+  );
+}
+
 /* ---------- panel ---------- */
 export default function SpvSpkSegment({ spkRecords, segments, onChanged }) {
-  const [modal, setModal] = useState(null); // "spk" | "segment" | null
+  const [modal, setModal] = useState(null);
+  const [editSpk, setEditSpk] = useState(null);
+  const [editSegment, setEditSegment] = useState(null);
   const [flash, setFlash] = useState("");
+  const [flashType, setFlashType] = useState("ok");
+  const [deleting, setDeleting] = useState("");
+
+  const showMessage = (message, type = "ok") => {
+    setFlash(message);
+    setFlashType(type);
+  };
 
   const segBySpk = useMemo(() => {
     const map = {};
+
     segments.forEach((s) => {
       const k = String(s.spk_number);
       (map[k] = map[k] || []).push(s);
     });
+
     Object.values(map).forEach((arr) =>
       arr.sort((a, b) => Number(a.no_segment) - Number(b.no_segment)),
     );
+
     return map;
   }, [segments]);
 
+  /* ---------- hapus SPK ---------- */
+  const handleDeleteSpk = async (spk) => {
+    const nomor = spk.spk_number;
+
+    const konfirmasi = window.confirm(
+      `Yakin ingin menghapus SPK ${nomor}?\n\nSPK yang masih digunakan oleh segment atau laporan mungkin tidak bisa dihapus.`,
+    );
+
+    if (!konfirmasi) return;
+
+    setDeleting(`spk-${nomor}`);
+    setFlash("");
+
+    const { data, error } = await supabase
+      .from("spk")
+      .delete()
+      .eq("spk_number", nomor)
+      .select("spk_number");
+
+    setDeleting("");
+
+    if (error) {
+      showMessage(
+        `Gagal menghapus SPK ${nomor}. SPK mungkin masih digunakan oleh segment atau laporan. Detail: ${error.message}`,
+        "error",
+      );
+      return;
+    }
+
+    if (!data || data.length === 0) {
+      showMessage(
+        "SPK tidak terhapus. Periksa policy DELETE pada tabel spk di Supabase.",
+        "error",
+      );
+      return;
+    }
+
+    showMessage(`SPK ${nomor} berhasil dihapus.`);
+    onChanged();
+  };
+
+  /* ---------- hapus segment ---------- */
+  const handleDeleteSegment = async (segment) => {
+    const workOrder = segment.work_order;
+
+    const konfirmasi = window.confirm(
+      `Yakin ingin menghapus segment ini?\n\nSPK: ${segment.spk_number}\nWork order: ${workOrder}\nDeskripsi: ${segment.segment_desc || "-"}`,
+    );
+
+    if (!konfirmasi) return;
+
+    setDeleting(`segment-${workOrder}`);
+    setFlash("");
+
+    const { data, error } = await supabase
+      .from("segments")
+      .delete()
+      .eq("work_order", workOrder)
+      .select("work_order");
+
+    setDeleting("");
+
+    if (error) {
+      showMessage(
+        `Gagal menghapus segment ${workOrder}. Segment mungkin masih digunakan oleh laporan. Detail: ${error.message}`,
+        "error",
+      );
+      return;
+    }
+
+    if (!data || data.length === 0) {
+      showMessage(
+        "Segment tidak terhapus. Periksa policy DELETE pada tabel segments di Supabase.",
+        "error",
+      );
+      return;
+    }
+
+    showMessage(`Segment dengan work order ${workOrder} berhasil dihapus.`);
+    onChanged();
+  };
+
   const columns = useMemo(
     () => [
-      { key: "spk_number", label: "No. SPK", type: "text", get: (r) => r.spk_number ?? "" },
+      {
+        key: "spk_number",
+        label: "No. SPK",
+        type: "text",
+        get: (r) => r.spk_number ?? "",
+      },
       {
         key: "open_spk",
         label: "Open SPK",
@@ -270,15 +541,47 @@ export default function SpvSpkSegment({ spkRecords, segments, onChanged }) {
         get: (r) => toLocalDate(r.created_at),
         render: (r) => fmtDateTime(r.created_at),
       },
+      {
+        key: "aksi",
+        label: "Aksi",
+        type: "text",
+        filter: false,
+        sortable: false,
+        get: () => "",
+        render: (r) => (
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+            <button
+              type="button"
+              className="sp-btn sp-btn-outline sp-btn-sm"
+              onClick={() => setEditSpk(r)}
+            >
+              <i className="bi bi-pencil" /> Edit
+            </button>
+
+            <button
+              type="button"
+              className="sp-btn sp-btn-outline sp-btn-sm"
+              style={{ color: "#dc3545", borderColor: "#dc3545" }}
+              disabled={deleting === `spk-${r.spk_number}`}
+              onClick={() => handleDeleteSpk(r)}
+            >
+              <i className="bi bi-trash" />
+              {deleting === `spk-${r.spk_number}` ? " Menghapus..." : " Hapus"}
+            </button>
+          </div>
+        ),
+      },
     ],
-    [segBySpk],
+    [segBySpk, deleting],
   );
 
   const renderDetail = (spk) => {
     const list = segBySpk[String(spk.spk_number)] || [];
+
     if (list.length === 0) {
       return <p className="sp-detail-empty">Belum ada segment pada SPK ini.</p>;
     }
+
     return (
       <div className="sp-table-scroll sp-inner">
         <table className="sp-table sp-table-sm">
@@ -289,9 +592,10 @@ export default function SpvSpkSegment({ spkRecords, segments, onChanged }) {
               <th>Deskripsi segment</th>
               <th>Lokasi</th>
               <th>Status</th>
-              <th>Kategori risiko</th>
+              <th>Aksi</th>
             </tr>
           </thead>
+
           <tbody>
             {list.map((s) => (
               <tr key={s.work_order}>
@@ -300,7 +604,28 @@ export default function SpvSpkSegment({ spkRecords, segments, onChanged }) {
                 <td>{s.segment_desc || "-"}</td>
                 <td>{s.location || "-"}</td>
                 <td>{s.status || "-"}</td>
-                <td>{s.risk_category || "-"}</td>
+                <td>
+                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                    <button
+                      type="button"
+                      className="sp-btn sp-btn-outline sp-btn-sm"
+                      onClick={() => setEditSegment(s)}
+                    >
+                      <i className="bi bi-pencil" /> Edit
+                    </button>
+
+                    <button
+                      type="button"
+                      className="sp-btn sp-btn-outline sp-btn-sm"
+                      style={{ color: "#dc3545", borderColor: "#dc3545" }}
+                      disabled={deleting === `segment-${s.work_order}`}
+                      onClick={() => handleDeleteSegment(s)}
+                    >
+                      <i className="bi bi-trash" />
+                      {deleting === `segment-${s.work_order}` ? " Menghapus..." : " Hapus"}
+                    </button>
+                  </div>
+                </td>
               </tr>
             ))}
           </tbody>
@@ -311,7 +636,9 @@ export default function SpvSpkSegment({ spkRecords, segments, onChanged }) {
 
   const saved = (msg) => {
     setModal(null);
-    setFlash(msg);
+    setEditSpk(null);
+    setEditSegment(null);
+    showMessage(msg);
     onChanged();
   };
 
@@ -322,10 +649,16 @@ export default function SpvSpkSegment({ spkRecords, segments, onChanged }) {
           <h1 className="sp-title">Daftar SPK & Segment</h1>
           <p className="sp-sub">Klik tanda panah di baris SPK untuk melihat segment di dalamnya</p>
         </div>
+
         <div className="sp-head-actions">
-          <button type="button" className="sp-btn sp-btn-primary" onClick={() => setModal("spk")}>
+          <button
+            type="button"
+            className="sp-btn sp-btn-primary"
+            onClick={() => setModal("spk")}
+          >
             <i className="bi bi-plus-lg" /> Tambah SPK
           </button>
+
           <button
             type="button"
             className="sp-btn sp-btn-outline"
@@ -338,7 +671,11 @@ export default function SpvSpkSegment({ spkRecords, segments, onChanged }) {
         </div>
       </div>
 
-      {flash && <div className="sp-alert sp-alert-ok">{flash}</div>}
+      {flash && (
+        <div className={`sp-alert ${flashType === "error" ? "sp-alert-error" : "sp-alert-ok"}`}>
+          {flash}
+        </div>
+      )}
 
       <div className="sp-card">
         <DataTable
@@ -355,12 +692,29 @@ export default function SpvSpkSegment({ spkRecords, segments, onChanged }) {
           <SpkForm onClose={() => setModal(null)} onSaved={saved} />
         </Modal>
       )}
+
       {modal === "segment" && (
         <Modal title="Tambah Segment" onClose={() => setModal(null)}>
           <SegmentForm
             spkRecords={spkRecords}
             segments={segments}
             onClose={() => setModal(null)}
+            onSaved={saved}
+          />
+        </Modal>
+      )}
+
+      {editSpk && (
+        <Modal title="Edit SPK" onClose={() => setEditSpk(null)}>
+          <EditSpkForm spk={editSpk} onClose={() => setEditSpk(null)} onSaved={saved} />
+        </Modal>
+      )}
+
+      {editSegment && (
+        <Modal title="Edit Segment" onClose={() => setEditSegment(null)}>
+          <EditSegmentForm
+            segment={editSegment}
+            onClose={() => setEditSegment(null)}
             onSaved={saved}
           />
         </Modal>

@@ -94,6 +94,9 @@ function DashboardSPV() {
 
       if (!active) return;
 
+      console.log("SUPABASE URL:", import.meta.env.VITE_SUPABASE_URL);
+console.log("SPK dari Supabase:", spk.data, spk.error);
+
       const errs = [
         field.error && "Daily lapangan: " + field.error.message,
         admin.error && "Daily admin: " + admin.error.message,

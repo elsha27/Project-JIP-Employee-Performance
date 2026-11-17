@@ -39,7 +39,7 @@ function Header() {
 
           <nav id="navmenu" className="navmenu">
             <ul>
-              <li>
+              {/* <li>
                 <NavLink to="/" end>
                   Home
                 </NavLink>
@@ -54,7 +54,7 @@ function Header() {
 
               <li>
                 <NavLink to="/contact">Contact</NavLink>
-              </li>
+              </li> */}
               <li>
                 <NavLink to="/login" className="login-link">
                   Login

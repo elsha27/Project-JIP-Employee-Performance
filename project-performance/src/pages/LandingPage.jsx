@@ -28,10 +28,7 @@ function LandingPage() {
                     data-aos-delay="200"
                     style={{ marginTop: "30px" }}
                   >
-                    <span className="badge bg-light text-primary">
-                      <i className="bi bi-shield-check me-2"></i>
-                      Joint Inspection Program (JIP) Duri
-                    </span>
+                    
                   </div>
 
                   <h1 data-aos="fade-right" data-aos-delay="300">
