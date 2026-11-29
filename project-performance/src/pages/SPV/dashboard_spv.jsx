@@ -69,7 +69,7 @@ function DashboardSPV() {
           .order("created_at", { ascending: false }),
 
         supabase
-          .from("daily_report_admin")
+          .from("daily_report_office")
           .select("*")
           .order("report_date", { ascending: false })
           .order("created_at", { ascending: false }),

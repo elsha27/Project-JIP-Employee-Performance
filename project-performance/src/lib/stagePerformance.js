@@ -24,7 +24,7 @@ import { supabase } from "./supabase";
                    ditambahkan di akhir dan TIDAK dibatasi 100
 
    Peran (ADMIN / DRAFTER) mengikuti employees.employee_position dan
-   dikirim dari form daily. Tabel daily_report_admin TIDAK perlu kolom role.
+   dikirim dari form daily. Tabel daily_report_office TIDAK perlu kolom role.
    ===================================================================== */
 
 /* ---------- konfigurasi ---------- */
@@ -233,7 +233,7 @@ export async function calculateAndSavePerformance(batch, role, triggerDate) {
 
   // 1. daily milik orang ini (satu orang = satu peran sesuai posisinya)
   const { data: myRows, error: myError } = await supabase
-    .from("daily_report_admin")
+    .from("daily_report_office")
     .select("report_date, spk_number, work_order, status_report, field_obstacle")
     .eq("no_batch", batch);
   if (myError) throw myError;
@@ -288,7 +288,7 @@ export async function calculateAndSavePerformance(batch, role, triggerDate) {
     const allAdmins = [...new Set(Object.values(adminsByKey).flatMap((v) => [...v.admins]))];
     if (allAdmins.length > 0) {
       const { data: adminFinish, error } = await supabase
-        .from("daily_report_admin")
+        .from("daily_report_office")
         .select("no_batch, report_date, spk_number, work_order")
         .in("no_batch", allAdmins)
         .eq("status_report", "Finish");

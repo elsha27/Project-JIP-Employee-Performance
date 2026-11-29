@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import AdminPerformance from "./AdminPerformance";
+import DrafterPerformance from "./DrafterPerformance";
 import FieldPerformance from "./FieldPerformance";
 
 /* ================= HELPER ================= */
@@ -128,9 +129,13 @@ export default function SpvDashboardView({
   updatedAt,
   onRefresh,
 }) {
-  // daily admin & drafter ada di tabel yang sama; perannya mengikuti posisi karyawan
-  const isDrafterRow = (r) =>
-    String(employeeMap[String(r.no_batch)]?.position ?? "").trim().toUpperCase() === "DRAFTER";
+  // daily admin & drafter ada di tabel yang sama; perannya mengikuti kolom report_role
+  // (cadangan untuk baris lama yang kosong: posisi karyawan)
+  const isDrafterRow = (r) => {
+    const reportRole = String(r.report_role ?? "").trim().toUpperCase();
+    if (reportRole === "ADMIN" || reportRole === "DRAFTER") return reportRole === "DRAFTER";
+    return String(employeeMap[String(r.no_batch)]?.position ?? "").trim().toUpperCase() === "DRAFTER";
+  };
   const isAdminRow = (r) => !isDrafterRow(r);
 
   /* ================= KARTU STATISTIK ================= */
@@ -326,14 +331,12 @@ export default function SpvDashboardView({
       {/* ================= PERFORMANCE ================= */}
 
       <AdminPerformance
-        role="ADMIN"
         title="Performance Admin"
         employeeMap={employeeMap}
         onRefreshKey={updatedAt}
       />
 
-      <AdminPerformance
-        role="DRAFTER"
+      <DrafterPerformance
         title="Performance Drafter"
         employeeMap={employeeMap}
         onRefreshKey={updatedAt}

@@ -793,7 +793,7 @@ export async function calculateFieldPerformance() {
       .select("holiday_date"),
 
     supabase
-      .from("daily_report_admin")
+      .from("daily_report_office")
       .select(
         "report_date, no_batch, spk_number, work_order, field_obstacle",
       )

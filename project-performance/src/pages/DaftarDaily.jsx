@@ -676,7 +676,7 @@ function DaftarDaily() {
       try {
         const [adm, fld, emp, seg] = await Promise.all([
           supabase
-            .from("daily_report_admin")
+            .from("daily_report_office")
             .select("*")
             .order("report_date", {
               ascending: false,

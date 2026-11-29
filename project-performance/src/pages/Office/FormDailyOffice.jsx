@@ -3,7 +3,8 @@ import { useNavigate } from "react-router-dom";
 import Header from "../../components/header";
 import Footer from "../../components/footer";
 import { supabase } from "../../lib/supabase";
-import { calculateAndSavePerformance } from "../../lib/stagePerformance";
+import { calculateAndSaveAdminPerformance } from "../../lib/adminPerformanceCalculation";
+import { calculateAndSaveDrafterPerformance } from "../../lib/drafterPerformanceCalculation";
 import "../../../public/assets/css/main.css";
 
 const STATUS_LIST = ["Finish", "Continue"];
@@ -163,7 +164,7 @@ function FormDailyOffice() {
 
           // rentang joint yang sudah pernah diinput (dasar progress kumulatif)
           const { data: mine, error: mineError } = await supabase
-            .from("daily_report_admin")
+            .from("daily_report_office")
             .select("spk_number, work_order, start_joint, end_joint")
             .eq("no_batch", emp.no_batch)
             .not("work_order", "is", null);
@@ -192,6 +193,7 @@ function FormDailyOffice() {
   const [error, setError] = useState("");
   const [sent, setSent] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [perfWarning, setPerfWarning] = useState("");
   const navigate = useNavigate();
 
   const onHeader = (e) =>
@@ -359,6 +361,7 @@ function FormDailyOffice() {
   const onSubmit = async (e) => {
     e.preventDefault();
     setSent(false);
+    setPerfWarning("");
 
     const msg = validate();
     setError(msg);
@@ -373,6 +376,7 @@ function FormDailyOffice() {
     const rowsPekerjaan = spkBlocks.flatMap((b) =>
       b.segments.map((s) => ({
         no_batch: employeeNoBatch,
+        report_role: reportRole,
         report_date: header.tanggal,
         clock_in: header.jamMasuk,
         clock_out: header.jamPulang,
@@ -395,6 +399,7 @@ function FormDailyOffice() {
       .filter((k) => k.kategori)
       .map((k) => ({
         no_batch: employeeNoBatch,
+        report_role: reportRole,
         report_date: header.tanggal,
         clock_in: header.jamMasuk,
         clock_out: header.jamPulang,
@@ -415,7 +420,7 @@ function FormDailyOffice() {
     try {
       // 1. Simpan laporan daily admin
       const { error: insertError } = await supabase
-        .from("daily_report_admin")
+        .from("daily_report_office")
         .insert([...rowsPekerjaan, ...rowsKegiatan]);
 
       if (insertError) throw insertError;
@@ -424,9 +429,26 @@ function FormDailyOffice() {
       //    Kehadiran dihitung dari tanggal daily yang diinput.
       //    Kalau gagal, daily tetap tersimpan.
       try {
-        await calculateAndSavePerformance(employeeNoBatch, reportRole, header.tanggal);
+        // peran yang dipilih dinilai penuh; peran lain milik orang yang sama
+        // (karyawan berperan ganda) ikut dihitung ulang supaya mendapat kehadiran
+        if (reportRole === "DRAFTER") {
+          await calculateAndSaveDrafterPerformance(employeeNoBatch, header.tanggal);
+          if (myRoles.includes("ADMIN")) {
+            await calculateAndSaveAdminPerformance(employeeNoBatch, header.tanggal);
+          }
+        } else {
+          await calculateAndSaveAdminPerformance(employeeNoBatch, header.tanggal);
+          if (myRoles.includes("DRAFTER")) {
+            await calculateAndSaveDrafterPerformance(employeeNoBatch, header.tanggal);
+          }
+        }
       } catch (perfErr) {
         console.error("Gagal menghitung performance:", perfErr);
+        setPerfWarning(
+          "Daily tersimpan, tetapi performance gagal dihitung: " +
+            (perfErr?.message || "kesalahan tidak diketahui") +
+            (perfErr?.details ? " (" + perfErr.details + ")" : ""),
+        );
       }
 
       // perbarui riwayat rentang joint supaya progress submit berikutnya benar
@@ -502,14 +524,31 @@ function FormDailyOffice() {
                 </label>
                 <label className="df-field">
                   <span>Posisi</span>
-                  <input
-                    type="text"
-                    name="posisi"
-                    placeholder="Posisi"
-                    value={header.posisi}
-                    readOnly
-                    required
-                  />
+                  {myRoles.length > 1 ? (
+                    // karyawan berperan ganda: posisi bisa dipilih (menentukan peran daily ini)
+                    <select
+                      name="posisi"
+                      value={reportRole}
+                      onChange={(e) => setReportRole(e.target.value)}
+                      required
+                    >
+                      {myRoles.map((roleOption) => (
+                        <option key={roleOption} value={roleOption}>
+                          {roleOption}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    // karyawan satu peran: posisi tetap dan tidak bisa diubah
+                    <input
+                      type="text"
+                      name="posisi"
+                      placeholder="Posisi"
+                      value={header.posisi}
+                      readOnly
+                      required
+                    />
+                  )}
                 </label>
               </div>
 
@@ -923,6 +962,7 @@ function FormDailyOffice() {
             </section>
 
             {error && <div className="df-alert df-alert-error">{error}</div>}
+            {perfWarning && <div className="df-alert df-alert-error">{perfWarning}</div>}
             {sent && (
               <div className="df-alert df-alert-ok">
                 Daily berhasil dikirim. Terima kasih!
