@@ -1,19 +1,21 @@
 import { supabase } from "./supabase";
 import {
-  buildFieldFinishInfoBySegment,
+  buildFieldSegmentInfo,
   buildPerformanceRecord,
   buildSegmentRecord,
+  buildWorkItems,
   calculateMonthlyPerformance,
   calculateStandards,
   fetchAllPages,
   fetchEmployeeRoleInfo,
-  fetchFieldFinishRowsBySpk,
+  fetchFieldRowsBySpk,
   fetchHolidayDateSet,
   fetchOtherRoleDailyRows,
   formatISODate,
   getStandardWindow,
   makeSegmentKey,
   sliceDay,
+  workedTotalsUntil,
 } from "./officePerformanceShared";
 
 /* =====================================================================
@@ -24,7 +26,8 @@ import {
      report_role = ADMIN) pada atau sebelum tanggal Finish drafter.
    - Hitungan selesai: tanggal Finish pertama dari drafter (daily_report_office,
      report_role = DRAFTER, status_report = Finish) yang sudah punya Finish admin.
-   - Joint segment: jumlah joint dari laporan lapangan yang Finish.
+   - Volume kerja: length dari rentang joint yang diinput drafter (length segment dari
+     laporan lapangan), dicatat pada hari pekerjaan dilakukan.
    - Standar dihitung dari seluruh data DRAFTER dalam 3 bulan terakhir.
    ===================================================================== */
 
@@ -37,7 +40,9 @@ async function fetchDrafterDailyRows(windowStart, windowEnd) {
   return fetchAllPages(() =>
     supabase
       .from(DAILY_TABLE)
-      .select("daily_admin_id, no_batch, report_date, spk_number, work_order, status_report, field_obstacle")
+      .select(
+        "daily_admin_id, no_batch, report_date, spk_number, work_order, start_joint, end_joint, status_report, field_obstacle",
+      )
       .eq("report_role", REPORT_ROLE)
       .gte("report_date", windowStart)
       .lte("report_date", windowEnd)
@@ -71,7 +76,8 @@ async function fetchAdminFinishRowsBySpk(spkNumbers) {
 export function buildDrafterSegmentRecords({
   drafterDailyRows,
   adminFinishRows,
-  fieldFinishInfoBySegment,
+  fieldSegmentInfo,
+  workItems,
   holidays,
 }) {
   const adminFinishDatesBySegment = {};
@@ -113,6 +119,15 @@ export function buildDrafterSegmentRecords({
     }
     if (!startDate) return; // admin belum Finish: tidak ada titik mulai
 
+    const worked = workedTotalsUntil({
+      workItems,
+      noBatch,
+      spkNumber,
+      workOrder,
+      untilDate: finishDate,
+      fieldSegmentInfo,
+    });
+
     records.push(
       buildSegmentRecord({
         noBatch,
@@ -120,7 +135,8 @@ export function buildDrafterSegmentRecords({
         workOrder: Number(workOrder),
         startDate,
         finishDate,
-        jointCount: fieldFinishInfoBySegment[segmentKey]?.jointCount ?? 0,
+        jointsWorked: worked.jointsWorked,
+        lengthWorked: worked.lengthWorked,
         hasObstacle: obstacleKeys.has(personSegmentKey),
         holidays,
       }),
@@ -144,13 +160,15 @@ export async function calculateAndSaveDrafterPerformance(batch, triggerDate) {
     .filter((row) => row.status_report === "Finish" && row.spk_number)
     .map((row) => row.spk_number);
   const adminFinishRows = await fetchAdminFinishRowsBySpk(finishedSpkNumbers);
-  const fieldFinishRows = await fetchFieldFinishRowsBySpk(finishedSpkNumbers);
-  const fieldFinishInfoBySegment = buildFieldFinishInfoBySegment(fieldFinishRows);
+  const fieldRows = await fetchFieldRowsBySpk(drafterDailyRows.map((row) => row.spk_number));
+  const fieldSegmentInfo = buildFieldSegmentInfo(fieldRows);
 
+  const workItems = buildWorkItems({ dailyRows: drafterDailyRows, fieldSegmentInfo });
   const segmentRecords = buildDrafterSegmentRecords({
     drafterDailyRows,
     adminFinishRows,
-    fieldFinishInfoBySegment,
+    fieldSegmentInfo,
+    workItems,
     holidays,
   });
 
@@ -159,11 +177,18 @@ export async function calculateAndSaveDrafterPerformance(batch, triggerDate) {
     drafterDailyRows.map((row) => `${row.no_batch}|${sliceDay(row.report_date)}`),
   ).size;
 
-  const standards = calculateStandards({ segmentRecords, presentPersonDayCount, windowStart, windowEnd });
+  const standards = calculateStandards({
+    segmentRecords,
+    workItems,
+    presentPersonDayCount,
+    windowStart,
+    windowEnd,
+  });
 
   const result = calculateMonthlyPerformance({
     ownDailyRows: drafterDailyRows.filter((row) => row.no_batch === batch),
     ownSegmentRecords: segmentRecords.filter((record) => record.noBatch === batch),
+    ownWorkItems: workItems.filter((item) => item.noBatch === batch),
     standards,
     holidays,
     monthKey,

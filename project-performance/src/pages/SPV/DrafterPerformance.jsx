@@ -5,7 +5,7 @@ import {
   OFFICE_PERFORMANCE_STYLES,
   SPEED_RATIO_MAXIMUM,
   WEIGHT_ATTENDANCE,
-  WEIGHT_JOINT,
+  WEIGHT_VOLUME,
   WEIGHT_SPEED,
   dayNameOf,
   fetchAllPages,
@@ -45,7 +45,7 @@ function PerformanceDetail({ record, history }) {
     <div style={{ display: "grid", gap: 16 }}>
       <div style={{ fontSize: 13, color: "#3b4557", lineHeight: 1.6 }}>
         <strong>Rumus:</strong> poin harian = {formatNumber(WEIGHT_SPEED, 2)} × poin kecepatan +{" "}
-        {formatNumber(WEIGHT_JOINT, 2)} × poin joint + {formatNumber(WEIGHT_ATTENDANCE, 2)} × poin
+        {formatNumber(WEIGHT_VOLUME, 2)} × poin volume + {formatNumber(WEIGHT_ATTENDANCE, 2)} × poin
         absensi. Persentase bulanan = total poin ÷ poin standar × 100. Hadir{" "}
         <strong>{record.days_present}</strong> dari <strong>{record.working_days}</strong> hari kerja
         {overtimeDays > 0 && (
@@ -66,14 +66,14 @@ function PerformanceDetail({ record, history }) {
         </div>
       ) : standardMissing ? (
         <div className="sp-perf-warning">
-          Standar belum bisa dihitung karena belum ada segment selesai yang punya data joint pada 3 bulan
+          Standar belum bisa dihitung karena belum ada segment selesai yang punya data length pada 3 bulan
           terakhir. Persentase akan muncul otomatis setelah data tersedia.
         </div>
       ) : (
         <div className="sp-perf-note">
           Standar yang dipakai (dari data seluruh {ROLE_LABEL} 3 bulan terakhir):{" "}
-          <strong>{formatNumber(record.standard_days_per_joint, 4)}</strong> hari per joint dan{" "}
-          <strong>{formatNumber(record.standard_joints_per_day, 2)}</strong> joint per hari, berasal dari{" "}
+          <strong>{formatNumber(record.standard_days_per_length, 4)}</strong> hari per length dan{" "}
+          <strong>{formatNumber(record.standard_length_per_day, 2)}</strong> length per hari, berasal dari{" "}
           {record.standard_sample_segments} segment dan {record.standard_sample_person_days} hari hadir.
           {record.standard_sample_segments < 10 &&
             " Data masih sedikit, jadi standar ini sementara dan akan menyesuaikan seiring bertambahnya data."}
@@ -99,7 +99,7 @@ function PerformanceDetail({ record, history }) {
                   <th>Jenis</th>
                   <th>Segment selesai</th>
                   <th>Poin kecepatan</th>
-                  <th>Poin joint</th>
+                  <th>Poin volume</th>
                   <th>Poin absensi</th>
                   <th>Poin harian</th>
                 </tr>
@@ -107,6 +107,7 @@ function PerformanceDetail({ record, history }) {
               <tbody>
                 {dailies.map((daily) => {
                   const segments = Array.isArray(daily.segments) ? daily.segments : [];
+                  const works = Array.isArray(daily.works) ? daily.works : [];
                   return (
                     <Fragment key={daily.date}>
                       <tr>
@@ -123,12 +124,45 @@ function PerformanceDetail({ record, history }) {
                         </td>
                         <td>{segments.length}</td>
                         <td>{formatNumber(daily.speed_points, 2)}</td>
-                        <td>{formatNumber(daily.joint_points, 2)}</td>
+                        <td>{formatNumber(daily.volume_points, 2)}</td>
                         <td>{daily.overtime ? "- (bonus lembur)" : formatNumber(daily.attendance_points, 2)}</td>
                         <td>
                           <strong>{formatNumber(daily.total_points, 2)}</strong>
                         </td>
                       </tr>
+
+                      {works.length > 0 && (
+                        <tr className="sp-perf-seg-row">
+                          <td colSpan={8}>
+                            <table className="sp-perf-table sp-perf-subtable">
+                              <thead>
+                                <tr>
+                                  <th>SPK</th>
+                                  <th>Work order</th>
+                                  <th>Joint dikerjakan hari ini</th>
+                                  <th>Length dikerjakan</th>
+                                  <th>Keterangan</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {works.map((work, index) => (
+                                  <tr key={`${daily.date}-work-${work.spk_number}-${work.work_order}-${index}`}>
+                                    <td>{work.spk_number ?? "-"}</td>
+                                    <td>{work.work_order ?? "-"}</td>
+                                    <td>{formatNumber(work.joints_worked, 0)}</td>
+                                    <td>{formatNumber(work.length_worked, 2)}</td>
+                                    <td>
+                                      {work.length_missing
+                                        ? "Length segment belum tercatat di laporan lapangan"
+                                        : "Masuk poin volume"}
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </td>
+                        </tr>
+                      )}
 
                       {segments.length > 0 && (
                         <tr className="sp-perf-seg-row">
@@ -138,7 +172,8 @@ function PerformanceDetail({ record, history }) {
                                 <tr>
                                   <th>SPK</th>
                                   <th>Work order</th>
-                                  <th>Joint</th>
+                                  <th>Joint dikerjakan</th>
+                                  <th>Length</th>
                                   <th>{STAGE_START_LABEL}</th>
                                   <th>{STAGE_FINISH_LABEL}</th>
                                   <th>Standar hari</th>
@@ -153,7 +188,8 @@ function PerformanceDetail({ record, history }) {
                                   <tr key={`${daily.date}-${segment.spk_number}-${segment.work_order}-${index}`}>
                                     <td>{segment.spk_number ?? "-"}</td>
                                     <td>{segment.work_order ?? "-"}</td>
-                                    <td>{formatNumber(segment.joint_count, 0)}</td>
+                                    <td>{formatNumber(segment.joints_worked, 0)}</td>
+                                    <td>{formatNumber(segment.length_worked, 2)}</td>
                                     <td>{formatDate(segment.start_date)}</td>
                                     <td>{formatDate(segment.finish_date)}</td>
                                     <td>{formatNumber(segment.standard_days, 2)}</td>
@@ -161,8 +197,8 @@ function PerformanceDetail({ record, history }) {
                                     <td>{formatNumber(segment.speed_ratio, 2)}</td>
                                     <td>{formatNumber(segment.speed_points, 2)}</td>
                                     <td>
-                                      {segment.joint_missing
-                                        ? "Joint belum tercatat di laporan lapangan"
+                                      {segment.length_missing
+                                        ? "Length belum tercatat di laporan lapangan"
                                         : segment.obstacle
                                           ? "Kendala lapangan (rasio dianggap 1,0)"
                                           : segment.speed_ratio_capped
@@ -323,7 +359,7 @@ export default function DrafterPerformance({ employeeMap = {}, onRefreshKey, tit
       (record) => Number(record.performance_percentage) < EVALUATION_THRESHOLD_PERCENTAGE,
     ).length;
     const standardReference = [...monthRecords]
-      .filter((record) => record.standard_joints_per_day != null)
+      .filter((record) => record.standard_length_per_day != null)
       .sort((a, b) => new Date(b.calculated_at) - new Date(a.calculated_at))[0];
     return { count: monthRecords.length, averagePercentage, needsEvaluationCount, standardReference };
   }, [monthRecords]);
@@ -410,7 +446,7 @@ export default function DrafterPerformance({ employeeMap = {}, onRefreshKey, tit
           <h3>{title}</h3>
           <p>
             Penilaian memakai poin: {percentWeight(WEIGHT_SPEED)}% kecepatan pengerjaan segment,{" "}
-            {percentWeight(WEIGHT_JOINT)}% joint per segment, dan {percentWeight(WEIGHT_ATTENDANCE)}% absensi.
+            {percentWeight(WEIGHT_VOLUME)}% volume kerja (length), dan {percentWeight(WEIGHT_ATTENDANCE)}% absensi.
             Poin dicatat tiap hari daily, dijumlah per bulan, lalu dijadikan persen terhadap poin standar. Standar
             dihitung otomatis dari data seluruh {ROLE_LABEL} (3 bulan terakhir), jadi 100% berarti setara rata-rata
             tim dengan kehadiran penuh. Persentase di bawah {EVALUATION_THRESHOLD_PERCENTAGE}% ditandai perlu
@@ -496,7 +532,7 @@ export default function DrafterPerformance({ employeeMap = {}, onRefreshKey, tit
                   <small>Standar yang dipakai</small>
                   <strong style={{ fontSize: 13 }}>
                     {summary.standardReference
-                      ? `${formatNumber(summary.standardReference.standard_days_per_joint, 4)} hari/joint · ${formatNumber(summary.standardReference.standard_joints_per_day, 2)} joint/hari`
+                      ? `${formatNumber(summary.standardReference.standard_days_per_length, 4)} hari/length · ${formatNumber(summary.standardReference.standard_length_per_day, 2)} length/hari`
                       : "Belum tersedia"}
                   </strong>
                 </div>
@@ -517,7 +553,7 @@ export default function DrafterPerformance({ employeeMap = {}, onRefreshKey, tit
                       <th>#</th>
                       <th>Nama</th>
                       <th>Kecepatan ({percentWeight(WEIGHT_SPEED)}%)</th>
-                      <th>Joint ({percentWeight(WEIGHT_JOINT)}%)</th>
+                      <th>Volume ({percentWeight(WEIGHT_VOLUME)}%)</th>
                       <th>Absensi ({percentWeight(WEIGHT_ATTENDANCE)}%)</th>
                       <th>Bonus lembur</th>
                       <th>Total poin</th>
@@ -571,7 +607,7 @@ export default function DrafterPerformance({ employeeMap = {}, onRefreshKey, tit
                                 <div className="sp-muted">{record.no_batch}</div>
                               </td>
                               <td>{attendanceOnly ? "-" : formatNumber(Number(record.total_speed_points) * WEIGHT_SPEED, 2)}</td>
-                              <td>{attendanceOnly ? "-" : formatNumber(Number(record.total_joint_points) * WEIGHT_JOINT, 2)}</td>
+                              <td>{attendanceOnly ? "-" : formatNumber(Number(record.total_volume_points) * WEIGHT_VOLUME, 2)}</td>
                               <td>
                                 {attendanceOnly
                                   ? `${record.days_present} / ${record.working_days} hari`

@@ -1,19 +1,21 @@
 import { supabase } from "./supabase";
 import {
-  buildFieldFinishInfoBySegment,
+  buildFieldSegmentInfo,
   buildPerformanceRecord,
   buildSegmentRecord,
+  buildWorkItems,
   calculateMonthlyPerformance,
   calculateStandards,
   fetchAllPages,
   fetchEmployeeRoleInfo,
-  fetchFieldFinishRowsBySpk,
+  fetchFieldRowsBySpk,
   fetchHolidayDateSet,
   fetchOtherRoleDailyRows,
   formatISODate,
   getStandardWindow,
   makeSegmentKey,
   sliceDay,
+  workedTotalsUntil,
 } from "./officePerformanceShared";
 
 /* =====================================================================
@@ -24,7 +26,8 @@ import {
      (field_daily_reports, status Finish).
    - Hitungan selesai: tanggal Finish pertama dari admin (daily_report_office,
      report_role = ADMIN, status_report = Finish) pada atau sesudah tanggal mulai.
-   - Joint segment: jumlah joint dari laporan lapangan yang Finish.
+   - Volume kerja: length dari rentang joint yang diinput admin (length segment dari
+     laporan lapangan), dicatat pada hari pekerjaan dilakukan.
    - Standar dihitung dari seluruh data ADMIN dalam 3 bulan terakhir.
    ===================================================================== */
 
@@ -36,7 +39,9 @@ async function fetchAdminDailyRows(windowStart, windowEnd) {
   return fetchAllPages(() =>
     supabase
       .from(DAILY_TABLE)
-      .select("daily_admin_id, no_batch, report_date, spk_number, work_order, status_report, field_obstacle")
+      .select(
+        "daily_admin_id, no_batch, report_date, spk_number, work_order, start_joint, end_joint, status_report, field_obstacle",
+      )
       .eq("report_role", REPORT_ROLE)
       .gte("report_date", windowStart)
       .lte("report_date", windowEnd)
@@ -46,7 +51,7 @@ async function fetchAdminDailyRows(windowStart, windowEnd) {
 }
 
 // satu baris per (admin + segment) yang sudah Finish di sisi admin
-export function buildAdminSegmentRecords({ adminDailyRows, fieldFinishInfoBySegment, holidays }) {
+export function buildAdminSegmentRecords({ adminDailyRows, fieldSegmentInfo, workItems, holidays }) {
   const obstacleKeys = new Set();
   const finishDatesByPersonSegment = {};
 
@@ -63,11 +68,20 @@ export function buildAdminSegmentRecords({ adminDailyRows, fieldFinishInfoBySegm
   const records = [];
   Object.entries(finishDatesByPersonSegment).forEach(([personSegmentKey, finishDates]) => {
     const [noBatch, spkNumber, workOrder] = personSegmentKey.split("|");
-    const fieldInfo = fieldFinishInfoBySegment[makeSegmentKey(spkNumber, workOrder)];
-    if (!fieldInfo) return; // belum ada Finish dari lapangan: tidak ada titik mulai
+    const fieldInfo = fieldSegmentInfo[makeSegmentKey(spkNumber, workOrder)];
+    if (!fieldInfo || !fieldInfo.fieldFinishDate) return; // belum ada Finish dari lapangan: tidak ada titik mulai
 
     const finishDate = [...finishDates].sort().find((date) => date >= fieldInfo.fieldFinishDate);
     if (!finishDate) return;
+
+    const worked = workedTotalsUntil({
+      workItems,
+      noBatch,
+      spkNumber,
+      workOrder,
+      untilDate: finishDate,
+      fieldSegmentInfo,
+    });
 
     records.push(
       buildSegmentRecord({
@@ -76,7 +90,8 @@ export function buildAdminSegmentRecords({ adminDailyRows, fieldFinishInfoBySegm
         workOrder: Number(workOrder),
         startDate: fieldInfo.fieldFinishDate,
         finishDate,
-        jointCount: fieldInfo.jointCount,
+        jointsWorked: worked.jointsWorked,
+        lengthWorked: worked.lengthWorked,
         hasObstacle: obstacleKeys.has(personSegmentKey),
         holidays,
       }),
@@ -96,24 +111,34 @@ export async function calculateAndSaveAdminPerformance(batch, triggerDate) {
   const otherRoleDailyRows = await fetchOtherRoleDailyRows(batch, "DRAFTER", monthKey, windowEnd);
   const adminDailyRows = await fetchAdminDailyRows(windowStart, windowEnd);
 
-  const finishedSpkNumbers = adminDailyRows
-    .filter((row) => row.status_report === "Finish" && row.spk_number)
-    .map((row) => row.spk_number);
-  const fieldFinishRows = await fetchFieldFinishRowsBySpk(finishedSpkNumbers);
-  const fieldFinishInfoBySegment = buildFieldFinishInfoBySegment(fieldFinishRows);
+  const fieldRows = await fetchFieldRowsBySpk(adminDailyRows.map((row) => row.spk_number));
+  const fieldSegmentInfo = buildFieldSegmentInfo(fieldRows);
 
-  const segmentRecords = buildAdminSegmentRecords({ adminDailyRows, fieldFinishInfoBySegment, holidays });
+  const workItems = buildWorkItems({ dailyRows: adminDailyRows, fieldSegmentInfo });
+  const segmentRecords = buildAdminSegmentRecords({
+    adminDailyRows,
+    fieldSegmentInfo,
+    workItems,
+    holidays,
+  });
 
   // hari hadir seluruh admin dalam jendela = penyebut standar joint per hari
   const presentPersonDayCount = new Set(
     adminDailyRows.map((row) => `${row.no_batch}|${sliceDay(row.report_date)}`),
   ).size;
 
-  const standards = calculateStandards({ segmentRecords, presentPersonDayCount, windowStart, windowEnd });
+  const standards = calculateStandards({
+    segmentRecords,
+    workItems,
+    presentPersonDayCount,
+    windowStart,
+    windowEnd,
+  });
 
   const result = calculateMonthlyPerformance({
     ownDailyRows: adminDailyRows.filter((row) => row.no_batch === batch),
     ownSegmentRecords: segmentRecords.filter((record) => record.noBatch === batch),
+    ownWorkItems: workItems.filter((item) => item.noBatch === batch),
     standards,
     holidays,
     monthKey,

@@ -1,10 +1,128 @@
-
 import { useMemo, useState } from "react";
 import { supabase } from "../../lib/supabase";
-import DataTable, { toLocalDate, fmtDate, fmtDateTime } from "./SpvDataTable";
+import DataTable, { fmtDate } from "./SpvDataTable";
 
 // pilihan status segment
 const STATUS_SEGMENT = ["ON GOING", "FINISH", "ON HOLD"];
+
+/* ---------- pengaturan import Excel segment ---------- */
+// kolom Excel -> kolom tabel segments
+//   B = no_segment, H = work_order, L = segment_desc, N = location, P = spk_number
+const KOLOM_EXCEL = {
+  no_segment: "B",
+  work_order: "H",
+  segment_desc: "L",
+  location: "N",
+  spk_number: "P",
+};
+
+// Excel tidak punya kolom status, jadi semua segment hasil import diberi status ini
+const STATUS_IMPORT = "ON GOING";
+
+// jumlah baris per sekali kirim ke Supabase
+const UKURAN_BATCH = 500;
+
+function keAngka(nilai) {
+  if (nilai === null || nilai === undefined) return null;
+  const teks = String(nilai).trim();
+  if (!/^\d+$/.test(teks)) return null;
+  const angka = Number(teks);
+  return Number.isSafeInteger(angka) ? angka : null;
+}
+
+function keTeks(nilai) {
+  if (nilai === null || nilai === undefined) return "";
+  return String(nilai).trim();
+}
+
+// baca sheet pertama, ambil kolom B/H/L/N/P, lalu pisahkan baris valid dan baris yang dilewati
+async function bacaExcelSegment(file, spkRecords, segments) {
+  const XLSX = await import("xlsx");
+  const workbook = XLSX.read(await file.arrayBuffer(), { type: "array" });
+  const sheet = workbook.Sheets[workbook.SheetNames[0]];
+
+  if (!sheet || !sheet["!ref"]) throw new Error("Sheet kosong");
+
+  const range = XLSX.utils.decode_range(sheet["!ref"]);
+  const cell = (kolom, baris) => sheet[`${kolom}${baris}`]?.v;
+
+  const spkTerdaftar = new Set(spkRecords.map((s) => Number(s.spk_number)));
+  const workOrderAda = new Set(segments.map((s) => Number(s.work_order)));
+  const workOrderFile = new Set();
+
+  // nomor segment terakhir per SPK (dipakai kalau kolom B kosong)
+  const nomorTerakhir = {};
+  segments.forEach((s) => {
+    const k = Number(s.spk_number);
+    nomorTerakhir[k] = Math.max(nomorTerakhir[k] || 0, Number(s.no_segment) || 0);
+  });
+
+  const valid = [];
+  const dilewati = [];
+
+  for (let baris = range.s.r + 1; baris <= range.e.r + 1; baris++) {
+    const mentah = {
+      no_segment: cell(KOLOM_EXCEL.no_segment, baris),
+      work_order: cell(KOLOM_EXCEL.work_order, baris),
+      segment_desc: cell(KOLOM_EXCEL.segment_desc, baris),
+      location: cell(KOLOM_EXCEL.location, baris),
+      spk_number: cell(KOLOM_EXCEL.spk_number, baris),
+    };
+
+    const kosong = Object.values(mentah).every((v) => keTeks(v) === "");
+    const barisJudul = keTeks(mentah.work_order).toLowerCase() === "work order";
+
+    // baris kosong dan baris judul kolom diabaikan
+    if (kosong || barisJudul) continue;
+
+    const workOrder = keAngka(mentah.work_order);
+    const spk = keAngka(mentah.spk_number);
+    const deskripsi = keTeks(mentah.segment_desc);
+
+    const tolak = (alasan) => dilewati.push({ baris, work_order: keTeks(mentah.work_order), alasan });
+
+    if (workOrder === null) {
+      tolak(`Work order (kolom ${KOLOM_EXCEL.work_order}) kosong atau bukan angka`);
+      continue;
+    }
+    if (spk === null) {
+      tolak(`SPK No. (kolom ${KOLOM_EXCEL.spk_number}) kosong atau bukan angka`);
+      continue;
+    }
+    if (!spkTerdaftar.has(spk)) {
+      tolak(`SPK ${spk} belum terdaftar, tambahkan SPK-nya dulu`);
+      continue;
+    }
+    if (!deskripsi) {
+      tolak(`Description (kolom ${KOLOM_EXCEL.segment_desc}) kosong`);
+      continue;
+    }
+    if (workOrderFile.has(workOrder)) {
+      tolak("Work order dobel di dalam file Excel");
+      continue;
+    }
+    if (workOrderAda.has(workOrder)) {
+      tolak("Work order sudah ada di database");
+      continue;
+    }
+
+    const noSegment = keAngka(mentah.no_segment) ?? (nomorTerakhir[spk] || 0) + 1;
+
+    workOrderFile.add(workOrder);
+    nomorTerakhir[spk] = Math.max(nomorTerakhir[spk] || 0, noSegment);
+
+    valid.push({
+      work_order: workOrder,
+      spk_number: spk,
+      no_segment: noSegment,
+      segment_desc: deskripsi,
+      location: keTeks(mentah.location) || null,
+      status: STATUS_IMPORT,
+    });
+  }
+
+  return { valid, dilewati };
+}
 
 /* ---------- modal sederhana ---------- */
 function Modal({ title, onClose, children }) {
@@ -207,6 +325,165 @@ function SegmentForm({ spkRecords, segments, onClose, onSaved }) {
         </button>
         <button type="submit" className="sp-btn sp-btn-primary" disabled={saving}>
           {saving ? "Menyimpan..." : "Simpan segment"}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+/* ---------- form import segment dari Excel ---------- */
+function ImportSegmentForm({ spkRecords, segments, onClose, onSaved }) {
+  const [namaFile, setNamaFile] = useState("");
+  const [hasil, setHasil] = useState(null);
+  const [reading, setReading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  const pilihFile = async (e) => {
+    const file = e.target.files?.[0];
+
+    setHasil(null);
+    setError("");
+    setNamaFile("");
+
+    if (!file) return;
+
+    setNamaFile(file.name);
+    setReading(true);
+
+    try {
+      setHasil(await bacaExcelSegment(file, spkRecords, segments));
+    } catch (err) {
+      console.error(err);
+      setError("File tidak bisa dibaca. Pastikan file berformat .xlsx atau .xls dan sheet pertama berisi data.");
+    }
+
+    setReading(false);
+  };
+
+  const submit = async (e) => {
+    e.preventDefault();
+    if (!hasil || hasil.valid.length === 0) return;
+
+    setError("");
+    setSaving(true);
+
+    let berhasil = 0;
+
+    for (let i = 0; i < hasil.valid.length; i += UKURAN_BATCH) {
+      const potongan = hasil.valid.slice(i, i + UKURAN_BATCH);
+      const { error: insertError } = await supabase.from("segments").insert(potongan);
+
+      if (insertError) {
+        setSaving(false);
+
+        const pesan =
+          insertError.code === "23505"
+            ? "ada work order yang sudah terdaftar"
+            : insertError.message;
+
+        // sebagian sudah masuk -> tutup modal & refresh data supaya tidak dobel saat dicoba lagi
+        if (berhasil > 0) {
+          onSaved(`${berhasil} segment berhasil diimpor, tetapi sisanya gagal: ${pesan}`, "error");
+        } else {
+          setError("Gagal mengimpor segment: " + pesan);
+        }
+        return;
+      }
+
+      berhasil += potongan.length;
+    }
+
+    setSaving(false);
+    onSaved(`${berhasil} segment berhasil diimpor dari Excel.`);
+  };
+
+  const jumlahValid = hasil ? hasil.valid.length : 0;
+  const jumlahDilewati = hasil ? hasil.dilewati.length : 0;
+
+  return (
+    <form onSubmit={submit}>
+      <div className="sp-modal-body">
+        <label className="sp-field">
+          <span>File Excel (.xlsx / .xls)</span>
+          <input type="file" accept=".xlsx,.xls" onChange={pilihFile} disabled={saving} />
+        </label>
+
+        <p style={{ fontSize: 13, opacity: 0.75, margin: 0 }}>
+          Pastikan SPK sudah terdaftar.
+        </p>
+
+        {reading && <p style={{ margin: 0 }}>Membaca file...</p>}
+
+        {hasil && (
+          <>
+            <div className={`sp-alert ${jumlahValid > 0 ? "sp-alert-ok" : "sp-alert-error"}`}>
+              {namaFile}: {jumlahValid + jumlahDilewati} baris data terbaca, {jumlahValid} siap diimpor
+              {jumlahDilewati > 0 ? `, ${jumlahDilewati} dilewati.` : "."}
+            </div>
+
+            {jumlahValid > 0 && (
+              <div className="sp-table-scroll sp-inner">
+                <table className="sp-table sp-table-sm">
+                  <thead>
+                    <tr>
+                      <th>No</th>
+                      <th>Work order</th>
+                      <th>SPK</th>
+                      <th>Deskripsi segment</th>
+                      <th>Lokasi</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {hasil.valid.slice(0, 10).map((s) => (
+                      <tr key={s.work_order}>
+                        <td>{s.no_segment}</td>
+                        <td>{s.work_order}</td>
+                        <td>{s.spk_number}</td>
+                        <td>{s.segment_desc}</td>
+                        <td>{s.location || "-"}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                {jumlahValid > 10 && (
+                  <p style={{ fontSize: 13, opacity: 0.75, margin: "6px 0 0" }}>
+                    ...dan {jumlahValid - 10} baris lainnya.
+                  </p>
+                )}
+              </div>
+            )}
+
+            {jumlahDilewati > 0 && (
+              <div className="sp-alert sp-alert-error" style={{ maxHeight: 160, overflowY: "auto" }}>
+                <strong>Baris yang dilewati:</strong>
+                <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>
+                  {hasil.dilewati.slice(0, 20).map((d) => (
+                    <li key={d.baris}>
+                      Baris {d.baris}
+                      {d.work_order ? ` (WO ${d.work_order})` : ""}: {d.alasan}
+                    </li>
+                  ))}
+                </ul>
+                {jumlahDilewati > 20 && <div>...dan {jumlahDilewati - 20} baris lainnya.</div>}
+              </div>
+            )}
+          </>
+        )}
+
+        {error && <div className="sp-alert sp-alert-error">{error}</div>}
+      </div>
+
+      <div className="sp-modal-foot">
+        <button type="button" className="sp-btn sp-btn-outline" onClick={onClose}>
+          Batal
+        </button>
+        <button
+          type="submit"
+          className="sp-btn sp-btn-primary"
+          disabled={saving || reading || jumlahValid === 0}
+        >
+          {saving ? "Mengimpor..." : `Import ${jumlahValid} segment`}
         </button>
       </div>
     </form>
@@ -534,14 +811,6 @@ export default function SpvSpkSegment({ spkRecords, segments, onChanged }) {
         get: (r) => (segBySpk[String(r.spk_number)] || []).length,
       },
       {
-        key: "created_at",
-        label: "Dibuat pada",
-        type: "date",
-        filter: false,
-        get: (r) => toLocalDate(r.created_at),
-        render: (r) => fmtDateTime(r.created_at),
-      },
-      {
         key: "aksi",
         label: "Aksi",
         type: "text",
@@ -634,11 +903,11 @@ export default function SpvSpkSegment({ spkRecords, segments, onChanged }) {
     );
   };
 
-  const saved = (msg) => {
+  const saved = (msg, type = "ok") => {
     setModal(null);
     setEditSpk(null);
     setEditSegment(null);
-    showMessage(msg);
+    showMessage(msg, type);
     onChanged();
   };
 
@@ -668,6 +937,16 @@ export default function SpvSpkSegment({ spkRecords, segments, onChanged }) {
           >
             <i className="bi bi-plus-lg" /> Tambah Segment
           </button>
+
+          <button
+            type="button"
+            className="sp-btn sp-btn-outline"
+            onClick={() => setModal("import")}
+            disabled={spkRecords.length === 0}
+            title={spkRecords.length === 0 ? "Tambah SPK terlebih dahulu" : ""}
+          >
+            <i className="bi bi-file-earmark-excel" /> Input Excel Segment
+          </button>
         </div>
       </div>
 
@@ -696,6 +975,17 @@ export default function SpvSpkSegment({ spkRecords, segments, onChanged }) {
       {modal === "segment" && (
         <Modal title="Tambah Segment" onClose={() => setModal(null)}>
           <SegmentForm
+            spkRecords={spkRecords}
+            segments={segments}
+            onClose={() => setModal(null)}
+            onSaved={saved}
+          />
+        </Modal>
+      )}
+
+      {modal === "import" && (
+        <Modal title="Input Excel Segment" onClose={() => setModal(null)}>
+          <ImportSegmentForm
             spkRecords={spkRecords}
             segments={segments}
             onClose={() => setModal(null)}

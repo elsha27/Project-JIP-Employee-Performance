@@ -9,19 +9,23 @@ import { supabase } from "./supabase";
    peran ada di adminPerformanceCalculation dan drafterPerformanceCalculation.
 
    ALUR PENILAIAN
-   - Indikator: kecepatan 45%, joint 30%, absensi 25%.
-   - Poin dicatat pada tanggal Finish dari admin/drafter (tanggal daily).
-   - Standar (hari per joint dan joint per hari) DIHITUNG OTOMATIS dari data
+   - Indikator: kecepatan 45%, volume kerja 30% (diukur dengan LENGTH), absensi 25%.
+   - Length per segment = jumlah total_length dari laporan lapangan. Length yang
+     dikerjakan = joint unik yang diinput orang itu x (length segment / joint segment).
+   - Volume kerja dicatat pada hari pekerjaan dilakukan (status apa pun).
+     Kecepatan dicatat saat segment Finish, berbobot length yang dikerjakan.
+   - Standar (hari per length dan length per hari) DIHITUNG OTOMATIS dari data
      nyata peran yang sama, jendela 3 bulan bergulir. Tidak ada angka tetap.
    - Poin harian dijumlah per bulan, baru dijadikan persen:
-       persentase = total poin bulan ÷ (standar joint per hari × hari kerja) × 100
+       persentase = total poin bulan ÷ (standar length per hari × hari kerja) × 100
    ===================================================================== */
 
 /* ---------- konfigurasi ---------- */
 export const WEIGHT_SPEED = 0.45;
-export const WEIGHT_JOINT = 0.3;
+export const WEIGHT_VOLUME = 0.3;
 export const WEIGHT_ATTENDANCE = 0.25;
 export const SPEED_RATIO_MAXIMUM = 1.2;
+export const NOMINAL_LENGTH_PER_DAY_FOR_POINTS = 100; // satuan sementara kalau standar length per hari belum ada
 export const OVERTIME_BONUS_RATIO = 0.1; // per hari lembur = 0,10 x standar joint per hari
 export const EVALUATION_THRESHOLD_PERCENTAGE = 90;
 export const MINIMUM_SEGMENTS_FOR_RELIABLE_STANDARD = 10;
@@ -166,8 +170,8 @@ export async function fetchOtherRoleDailyRows(noBatch, otherReportRole, monthKey
   );
 }
 
-// laporan lapangan berstatus Finish untuk daftar SPK (dipecah per 100 SPK)
-export async function fetchFieldFinishRowsBySpk(spkNumbers) {
+// semua laporan lapangan (status apa pun) untuk daftar SPK, dipecah per 100 SPK
+export async function fetchFieldRowsBySpk(spkNumbers) {
   const uniqueSpkNumbers = [...new Set(spkNumbers.filter((value) => value != null))];
   const rows = [];
   for (let start = 0; start < uniqueSpkNumbers.length; start += 100) {
@@ -175,8 +179,7 @@ export async function fetchFieldFinishRowsBySpk(spkNumbers) {
     const chunkRows = await fetchAllPages(() =>
       supabase
         .from("field_daily_reports")
-        .select("id, report_date, spk_no, work_order, total_joints, start_joint, end_joint")
-        .eq("status", "Finish")
+        .select("id, report_date, spk_no, work_order, status, total_joints, total_length")
         .in("spk_no", chunk)
         .order("report_date", { ascending: true })
         .order("id", { ascending: true }),
@@ -186,39 +189,114 @@ export async function fetchFieldFinishRowsBySpk(spkNumbers) {
   return rows;
 }
 
-/* ---------- joint dan tanggal Finish lapangan per segment ---------- */
+/* ---------- length dan tanggal Finish lapangan per segment ---------- */
 
-// joint satu laporan lapangan: total_joints, cadangan end_joint - start_joint + 1
-export const jointCountOfFieldRow = (row) => {
-  const totalJoints = Number(row.total_joints);
-  if (Number.isFinite(totalJoints) && totalJoints > 0) return totalJoints;
-  const startJoint = Number(row.start_joint);
-  const endJoint = Number(row.end_joint);
-  if (row.start_joint != null && row.end_joint != null && endJoint >= startJoint) {
-    return endJoint - startJoint + 1;
-  }
-  return 0;
-};
-
-// per (SPK + work order): tanggal Finish lapangan TERAKHIR dan joint dari laporan itu
-export const buildFieldFinishInfoBySegment = (fieldFinishRows) => {
+// per (SPK + work order): total joint dan total length dari input lapangan
+// (dijumlah dari semua laporan, sama seperti batas joint di form daily), serta
+// tanggal Finish lapangan TERAKHIR
+export const buildFieldSegmentInfo = (fieldRows) => {
   const infoBySegment = {};
-  fieldFinishRows.forEach((row) => {
+  fieldRows.forEach((row) => {
     if (row.spk_no == null || row.work_order == null) return;
     const segmentKey = makeSegmentKey(row.spk_no, row.work_order);
-    const fieldFinishDate = sliceDay(row.report_date);
-    const jointCount = jointCountOfFieldRow(row);
-    const existing = infoBySegment[segmentKey];
-    if (
-      !existing ||
-      fieldFinishDate > existing.fieldFinishDate ||
-      (fieldFinishDate === existing.fieldFinishDate && jointCount > existing.jointCount)
-    ) {
-      infoBySegment[segmentKey] = { fieldFinishDate, jointCount };
+    if (!infoBySegment[segmentKey]) {
+      infoBySegment[segmentKey] = { fieldFinishDate: null, totalJoints: 0, totalLength: 0, lengthPerJoint: 0 };
     }
+    const entry = infoBySegment[segmentKey];
+    entry.totalJoints += Number(row.total_joints) || 0;
+    entry.totalLength += Number(row.total_length) || 0;
+    if (String(row.status ?? "").trim().toLowerCase() === "finish") {
+      const date = sliceDay(row.report_date);
+      if (!entry.fieldFinishDate || date > entry.fieldFinishDate) entry.fieldFinishDate = date;
+    }
+  });
+  Object.values(infoBySegment).forEach((entry) => {
+    entry.lengthPerJoint = entry.totalJoints > 0 ? entry.totalLength / entry.totalJoints : 0;
   });
   return infoBySegment;
 };
+
+// volume kerja: joint UNIK yang dikerjakan tiap orang per hari per segment.
+// Joint yang sudah pernah dikerjakan orang yang sama (misalnya revisi) tidak dihitung dua kali.
+// length dikerjakan = joint baru x (length segment / joint segment)
+const MAXIMUM_JOINT_RANGE_SIZE = 100000;
+export function buildWorkItems({ dailyRows, fieldSegmentInfo }) {
+  const usableRows = dailyRows
+    .filter(
+      (row) =>
+        row.spk_number &&
+        row.work_order &&
+        row.start_joint != null &&
+        row.end_joint != null &&
+        Number(row.end_joint) >= Number(row.start_joint) &&
+        Number(row.end_joint) - Number(row.start_joint) < MAXIMUM_JOINT_RANGE_SIZE,
+    )
+    .sort(
+      (a, b) =>
+        sliceDay(a.report_date).localeCompare(sliceDay(b.report_date)) ||
+        String(a.daily_admin_id).localeCompare(String(b.daily_admin_id)),
+    );
+
+  const coveredJointsByPersonSegment = {};
+  const itemsByKey = {};
+
+  usableRows.forEach((row) => {
+    const segmentKey = makeSegmentKey(row.spk_number, row.work_order);
+    const personSegmentKey = `${row.no_batch}|${segmentKey}`;
+    if (!coveredJointsByPersonSegment[personSegmentKey]) {
+      coveredJointsByPersonSegment[personSegmentKey] = new Set();
+    }
+    const coveredJoints = coveredJointsByPersonSegment[personSegmentKey];
+
+    let newJoints = 0;
+    for (let joint = Number(row.start_joint); joint <= Number(row.end_joint); joint += 1) {
+      if (!coveredJoints.has(joint)) {
+        coveredJoints.add(joint);
+        newJoints += 1;
+      }
+    }
+    if (newJoints === 0) return;
+
+    const date = sliceDay(row.report_date);
+    const itemKey = `${personSegmentKey}|${date}`;
+    const lengthPerJoint = fieldSegmentInfo[segmentKey]?.lengthPerJoint ?? 0;
+    if (!itemsByKey[itemKey]) {
+      itemsByKey[itemKey] = {
+        noBatch: row.no_batch,
+        date,
+        spkNumber: Number(row.spk_number),
+        workOrder: Number(row.work_order),
+        jointsWorked: 0,
+        lengthWorked: 0,
+      };
+    }
+    itemsByKey[itemKey].jointsWorked += newJoints;
+    itemsByKey[itemKey].lengthWorked += newJoints * lengthPerJoint;
+  });
+
+  return Object.values(itemsByKey);
+}
+
+// joint dan length yang sudah dikerjakan satu orang pada satu segment sampai tanggal Finish.
+// Kalau tidak ada rentang joint yang tercatat, dipakai seluruh segment (cadangan).
+export function workedTotalsUntil({ workItems, noBatch, spkNumber, workOrder, untilDate, fieldSegmentInfo }) {
+  let jointsWorked = 0;
+  let lengthWorked = 0;
+  workItems.forEach((item) => {
+    if (
+      item.noBatch === noBatch &&
+      item.spkNumber === Number(spkNumber) &&
+      item.workOrder === Number(workOrder) &&
+      item.date <= untilDate
+    ) {
+      jointsWorked += item.jointsWorked;
+      lengthWorked += item.lengthWorked;
+    }
+  });
+  if (jointsWorked > 0) return { jointsWorked, lengthWorked };
+  const info = fieldSegmentInfo[makeSegmentKey(spkNumber, workOrder)];
+  return { jointsWorked: info?.totalJoints ?? 0, lengthWorked: info?.totalLength ?? 0 };
+}
 
 // satu segment yang diselesaikan satu orang
 export const buildSegmentRecord = ({
@@ -227,7 +305,8 @@ export const buildSegmentRecord = ({
   workOrder,
   startDate,
   finishDate,
-  jointCount,
+  jointsWorked,
+  lengthWorked,
   hasObstacle,
   holidays,
 }) => ({
@@ -236,7 +315,8 @@ export const buildSegmentRecord = ({
   workOrder,
   startDate,
   finishDate,
-  jointCount,
+  jointsWorked,
+  lengthWorked,
   hasObstacle,
   actualWorkingDays: Math.max(1, processingDays(startDate, finishDate, holidays)),
 });
@@ -246,24 +326,32 @@ export const buildSegmentRecord = ({
    ===================================================================== */
 
 // standar tim dari data nyata (satu peran, dalam jendela tanggal)
-export function calculateStandards({ segmentRecords, presentPersonDayCount, windowStart, windowEnd }) {
+export function calculateStandards({
+  segmentRecords,
+  workItems,
+  presentPersonDayCount,
+  windowStart,
+  windowEnd,
+}) {
   const recordsInWindow = segmentRecords.filter(
     (record) =>
-      record.finishDate >= windowStart && record.finishDate <= windowEnd && record.jointCount > 0,
+      record.finishDate >= windowStart && record.finishDate <= windowEnd && record.lengthWorked > 0,
   );
   const recordsWithoutObstacle = recordsInWindow.filter((record) => !record.hasObstacle);
   const speedBasis = recordsWithoutObstacle.length > 0 ? recordsWithoutObstacle : recordsInWindow;
 
-  const totalJointsForSpeed = speedBasis.reduce((sum, record) => sum + record.jointCount, 0);
+  const totalLengthForSpeed = speedBasis.reduce((sum, record) => sum + record.lengthWorked, 0);
   const totalWorkingDays = speedBasis.reduce((sum, record) => sum + record.actualWorkingDays, 0);
-  const totalJointsAll = recordsInWindow.reduce((sum, record) => sum + record.jointCount, 0);
+  const totalLengthWorked = workItems
+    .filter((item) => item.date >= windowStart && item.date <= windowEnd)
+    .reduce((sum, item) => sum + item.lengthWorked, 0);
 
   return {
-    // hari per joint = total hari pengerjaan / total joint semua segment
-    standardDaysPerJoint: totalJointsForSpeed > 0 ? totalWorkingDays / totalJointsForSpeed : null,
-    // joint per hari = total joint selesai / total hari hadir semua karyawan
-    standardJointsPerDay:
-      presentPersonDayCount > 0 && totalJointsAll > 0 ? totalJointsAll / presentPersonDayCount : null,
+    // hari per length = total hari pengerjaan / total length segment yang Finish
+    standardDaysPerLength: totalLengthForSpeed > 0 ? totalWorkingDays / totalLengthForSpeed : null,
+    // length per hari = total length yang dikerjakan / total hari hadir semua karyawan
+    standardLengthPerDay:
+      presentPersonDayCount > 0 && totalLengthWorked > 0 ? totalLengthWorked / presentPersonDayCount : null,
     sampleSegments: speedBasis.length,
     samplePersonDays: presentPersonDayCount,
     isProvisional: speedBasis.length < MINIMUM_SEGMENTS_FOR_RELIABLE_STANDARD,
@@ -274,6 +362,7 @@ export function calculateStandards({ segmentRecords, presentPersonDayCount, wind
 export function calculateMonthlyPerformance({
   ownDailyRows,
   ownSegmentRecords,
+  ownWorkItems = [],
   standards,
   holidays,
   monthKey,
@@ -321,24 +410,39 @@ export function calculateMonthlyPerformance({
   const absentWorkingDays = Math.max(0, workingDays - daysPresent);
   const chargedAbsentDays = isPrimaryRole ? absentWorkingDays : 0;
 
-  const { standardDaysPerJoint, standardJointsPerDay } = standards;
-  const standardAvailable = standardDaysPerJoint != null && standardJointsPerDay != null;
+  const { standardDaysPerLength, standardLengthPerDay } = standards;
+  // Poin harian SELALU dihitung. Kalau standar length per hari belum ada (belum ada length yang
+  // dikerjakan), dipakai satuan sementara 100 supaya poin absensi tetap muncul. Total bulanan dan
+  // persentase baru ditampilkan setelah standar nyata tersedia. Kalau standar hari per length
+  // belum ada (belum ada segment Finish untuk dibandingkan), kecepatan dihitung 0.
+  const hasRealStandard = standardLengthPerDay != null;
+  const pointUnit = hasRealStandard ? standardLengthPerDay : NOMINAL_LENGTH_PER_DAY_FOR_POINTS;
+  const pointsAvailable = true;
+  const daysPerLengthForSpeed = standardDaysPerLength ?? 0;
 
   const segmentsOfMonth = ownSegmentRecords.filter(
     (record) => record.finishDate >= monthStart && record.finishDate <= asOfDate,
   );
-  const allDates = new Set([...presentDates, ...segmentsOfMonth.map((record) => record.finishDate)]);
+  const workItemsOfMonth = ownWorkItems.filter(
+    (item) => item.date >= monthStart && item.date <= asOfDate,
+  );
+  const allDates = new Set([
+    ...presentDates,
+    ...segmentsOfMonth.map((record) => record.finishDate),
+    ...workItemsOfMonth.map((item) => item.date),
+  ]);
 
   let totalSpeedPoints = 0;
-  let totalJointPoints = 0;
+  let totalVolumePoints = 0;
   let totalAttendancePoints = 0;
   let totalWeightedDailyPoints = 0;
 
   const ownDailies = [...allDates].sort().map((date) => {
     const overtime = !isWorkingISO(date, holidays);
     let dailySpeedPoints = 0;
-    let dailyJointPoints = 0;
+    let dailyVolumePoints = 0;
 
+    // kecepatan: segment yang Finish pada tanggal ini, berbobot length yang dikerjakan
     const segments = segmentsOfMonth
       .filter((record) => record.finishDate === date)
       .map((record) => {
@@ -347,74 +451,95 @@ export function calculateMonthlyPerformance({
         let speedRatioCapped = false;
         let speedPoints = null;
 
-        if (standardAvailable) {
-          standardDaysForSegment = record.jointCount * standardDaysPerJoint;
-          if (record.hasObstacle) {
+        if (pointsAvailable) {
+          standardDaysForSegment = record.lengthWorked * daysPerLengthForSpeed;
+          if (standardDaysPerLength == null) {
+            speedRatio = 0; // belum ada pembanding kecepatan
+          } else if (record.hasObstacle) {
             speedRatio = 1; // kendala lapangan: tidak mengurangi nilai
           } else {
             const rawRatio = standardDaysForSegment / record.actualWorkingDays;
             speedRatioCapped = rawRatio > SPEED_RATIO_MAXIMUM;
             speedRatio = Math.min(SPEED_RATIO_MAXIMUM, rawRatio);
           }
-          speedPoints = record.jointCount * speedRatio;
+          speedPoints = record.lengthWorked * speedRatio;
           dailySpeedPoints += speedPoints;
         }
-        dailyJointPoints += record.jointCount;
 
         return {
           spk_number: record.spkNumber,
           work_order: record.workOrder,
-          joint_count: record.jointCount,
+          joints_worked: record.jointsWorked,
+          length_worked: roundTwoDecimals(record.lengthWorked),
           start_date: record.startDate,
           finish_date: record.finishDate,
-          standard_days: standardDaysForSegment == null ? null : roundTwoDecimals(standardDaysForSegment),
+          standard_days:
+            standardDaysForSegment == null || standardDaysPerLength == null
+              ? null
+              : roundTwoDecimals(standardDaysForSegment),
           actual_working_days: record.actualWorkingDays,
           speed_ratio: speedRatio == null ? null : roundTwoDecimals(speedRatio),
           speed_ratio_capped: speedRatioCapped,
           speed_points: speedPoints == null ? null : roundTwoDecimals(speedPoints),
           obstacle: record.hasObstacle,
-          joint_missing: record.jointCount === 0,
+          length_missing: record.lengthWorked === 0,
+        };
+      });
+
+    // volume kerja: length yang dikerjakan pada tanggal ini (status apa pun)
+    const works = workItemsOfMonth
+      .filter((item) => item.date === date)
+      .map((item) => {
+        dailyVolumePoints += item.lengthWorked;
+        return {
+          spk_number: item.spkNumber,
+          work_order: item.workOrder,
+          joints_worked: item.jointsWorked,
+          length_worked: roundTwoDecimals(item.lengthWorked),
+          length_missing: item.lengthWorked === 0,
         };
       });
 
     const dailyAttendancePoints =
-      standardAvailable && presentDates.has(date) && !overtime ? standardJointsPerDay : 0;
+      pointsAvailable && presentDates.has(date) && !overtime ? pointUnit : 0;
 
     let dailyTotalPoints = null;
-    if (standardAvailable) {
+    if (pointsAvailable) {
       dailyTotalPoints =
         WEIGHT_SPEED * dailySpeedPoints +
-        WEIGHT_JOINT * dailyJointPoints +
+        WEIGHT_VOLUME * dailyVolumePoints +
         WEIGHT_ATTENDANCE * dailyAttendancePoints;
       totalWeightedDailyPoints += dailyTotalPoints;
     }
     totalSpeedPoints += dailySpeedPoints;
-    totalJointPoints += dailyJointPoints;
+    totalVolumePoints += dailyVolumePoints;
     totalAttendancePoints += dailyAttendancePoints;
 
     return {
       date,
       overtime,
       segments,
+      works,
       speed_points: roundTwoDecimals(dailySpeedPoints),
-      joint_points: roundTwoDecimals(dailyJointPoints),
+      volume_points: roundTwoDecimals(dailyVolumePoints),
       attendance_points: roundTwoDecimals(dailyAttendancePoints),
       total_points: dailyTotalPoints == null ? null : roundTwoDecimals(dailyTotalPoints),
     };
   });
 
   const crossRoleDailies = crossRoleDates.map((date) => {
-    const attendancePoints = standardAvailable ? standardJointsPerDay : 0;
-    const dailyTotalPoints = standardAvailable ? WEIGHT_ATTENDANCE * standardJointsPerDay : null;
-    if (standardAvailable) totalWeightedDailyPoints += dailyTotalPoints;
+    const attendancePoints = pointsAvailable ? pointUnit : 0;
+    const dailyTotalPoints = pointsAvailable ? WEIGHT_ATTENDANCE * pointUnit : null;
+    if (pointsAvailable) totalWeightedDailyPoints += dailyTotalPoints;
     totalAttendancePoints += attendancePoints;
     return {
       date,
       overtime: false,
       cross_role: true,
       segments: [],
+      works: [],
       speed_points: 0,
-      joint_points: 0,
+      volume_points: 0,
       attendance_points: roundTwoDecimals(attendancePoints),
       total_points: dailyTotalPoints == null ? null : roundTwoDecimals(dailyTotalPoints),
     };
@@ -422,38 +547,41 @@ export function calculateMonthlyPerformance({
   const dailies = [...ownDailies, ...crossRoleDailies].sort((a, b) => a.date.localeCompare(b.date));
 
   // bonus lembur: ditambahkan di akhir, tanpa batas, tidak menambah poin standar
-  const overtimeBonusPoints = standardAvailable
-    ? overtimeDaysWorked * OVERTIME_BONUS_RATIO * standardJointsPerDay
+  const overtimeBonusPoints = pointsAvailable
+    ? overtimeDaysWorked * OVERTIME_BONUS_RATIO * pointUnit
     : 0;
-  const monthlyTotalPoints = standardAvailable ? totalWeightedDailyPoints + overtimeBonusPoints : null;
-  const monthlyStandardPoints = standardAvailable
-    ? standardJointsPerDay * (ownPresentWorkingDays + chargedAbsentDays) +
-      WEIGHT_ATTENDANCE * standardJointsPerDay * crossRoleWorkingDays
+  const monthlyTotalPoints = pointsAvailable ? totalWeightedDailyPoints + overtimeBonusPoints : null;
+  const monthlyStandardPoints = pointsAvailable
+    ? pointUnit * (ownPresentWorkingDays + chargedAbsentDays) +
+      WEIGHT_ATTENDANCE * pointUnit * crossRoleWorkingDays
     : null;
   const performancePercentage =
-    standardAvailable && monthlyStandardPoints > 0
+    pointsAvailable && monthlyStandardPoints > 0
       ? (monthlyTotalPoints / monthlyStandardPoints) * 100
       : null;
 
+  // total bulanan dan persentase hanya tampil kalau standar nyata ada dan bukan bulan "absensi saja"
+  const hidePercentage = attendanceOnly || !hasRealStandard;
+
   return {
     periodMonth: monthKey,
-    standardAvailable,
-    standardDaysPerJoint: standardDaysPerJoint ?? null,
-    standardJointsPerDay: standardJointsPerDay ?? null,
+    standardAvailable: hasRealStandard,
+    standardDaysPerLength: standardDaysPerLength ?? null,
+    standardLengthPerDay: standardLengthPerDay ?? null,
     standardSampleSegments: standards.sampleSegments,
     standardSamplePersonDays: standards.samplePersonDays,
     standardIsProvisional: standards.isProvisional,
     totalSpeedPoints: roundTwoDecimals(totalSpeedPoints),
-    totalJointPoints: roundTwoDecimals(totalJointPoints),
+    totalVolumePoints: roundTwoDecimals(totalVolumePoints),
     totalAttendancePoints: roundTwoDecimals(totalAttendancePoints),
     overtimeBonusPoints: roundTwoDecimals(overtimeBonusPoints),
     attendanceOnly,
     monthlyTotalPoints:
-      attendanceOnly || monthlyTotalPoints == null ? null : roundTwoDecimals(monthlyTotalPoints),
+      hidePercentage || monthlyTotalPoints == null ? null : roundTwoDecimals(monthlyTotalPoints),
     monthlyStandardPoints:
-      attendanceOnly || monthlyStandardPoints == null ? null : roundTwoDecimals(monthlyStandardPoints),
+      hidePercentage || monthlyStandardPoints == null ? null : roundTwoDecimals(monthlyStandardPoints),
     performancePercentage:
-      attendanceOnly || performancePercentage == null ? null : roundTwoDecimals(performancePercentage),
+      hidePercentage || performancePercentage == null ? null : roundTwoDecimals(performancePercentage),
     segmentsFinished: segmentsOfMonth.length,
     daysPresent,
     crossRoleDays: crossRoleWorkingDays,
@@ -469,16 +597,16 @@ export const buildPerformanceRecord = (noBatch, triggerDate, result) => ({
   period_month: result.periodMonth,
   trigger_report_date: triggerDate,
   total_speed_points: result.totalSpeedPoints,
-  total_joint_points: result.totalJointPoints,
+  total_volume_points: result.totalVolumePoints,
   total_attendance_points: result.totalAttendancePoints,
   overtime_bonus_points: result.overtimeBonusPoints,
   monthly_total_points: result.monthlyTotalPoints,
   monthly_standard_points: result.monthlyStandardPoints,
   performance_percentage: result.performancePercentage,
-  standard_days_per_joint:
-    result.standardDaysPerJoint == null ? null : Math.round(result.standardDaysPerJoint * 1e6) / 1e6,
-  standard_joints_per_day:
-    result.standardJointsPerDay == null ? null : roundTwoDecimals(result.standardJointsPerDay),
+  standard_days_per_length:
+    result.standardDaysPerLength == null ? null : Math.round(result.standardDaysPerLength * 1e8) / 1e8,
+  standard_length_per_day:
+    result.standardLengthPerDay == null ? null : Math.round(result.standardLengthPerDay * 1e4) / 1e4,
   standard_sample_segments: result.standardSampleSegments,
   standard_sample_person_days: result.standardSamplePersonDays,
   segments_finished: result.segmentsFinished,

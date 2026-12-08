@@ -8,11 +8,9 @@ import { calculateAndSaveDrafterPerformance } from "../../lib/drafterPerformance
 import "../../../public/assets/css/main.css";
 
 const STATUS_LIST = ["Finish", "Continue"];
-const KATEGORI_LAIN = [
-  "Copy data tim lapangan",
-  "Copy data logger",
-  "Lainnya",
-];
+
+// Nilai tetap kolom other_activities supaya baris kegiatan lain tetap dikenali
+// (isi kegiatannya ada di notes_other_activities)
 
 const emptySegment = () => ({
   segmentId: "",
@@ -27,8 +25,6 @@ const emptySegment = () => ({
 
 // Satu blok SPK bisa berisi beberapa segment
 const emptySpk = () => ({ spkId: "", segments: [emptySegment()] });
-
-const emptyKegiatan = () => ({ kategori: "", keterangan: "" });
 
 const pad = (n) => String(n + 1).padStart(2, "0");
 
@@ -189,12 +185,17 @@ function FormDailyOffice() {
   }, []);
 
   const [spkBlocks, setSpkBlocks] = useState([emptySpk()]);
-  const [kegiatan, setKegiatan] = useState([emptyKegiatan()]);
+  // keterangan kegiatan di luar pekerjaan SPK
+  const [kegiatanLain, setKegiatanLain] = useState("");
   const [error, setError] = useState("");
   const [sent, setSent] = useState(false);
   const [saving, setSaving] = useState(false);
   const [perfWarning, setPerfWarning] = useState("");
   const navigate = useNavigate();
+
+  // Hanya blok yang nomor SPK-nya dipilih yang dianggap pekerjaan SPK.
+  // Blok dengan SPK kosong diabaikan (tidak wajib & tidak disimpan).
+  const activeBlocks = spkBlocks.filter((b) => b.spkId);
 
   const onHeader = (e) =>
     setHeader({ ...header, [e.target.name]: e.target.value });
@@ -242,15 +243,18 @@ function FormDailyOffice() {
           : {
               ...b,
               spkId,
-              // reset segment (dan joint-nya) saat SPK berubah
-              segments: b.segments.map((s) => ({
-                ...s,
-                segmentId: "",
-                jointDari: "",
-                jointSampai: "",
-                // Finish tidak boleh tertinggal saat segment direset
-                status: s.status === "Finish" ? "" : s.status,
-              })),
+              segments: spkId
+                ? // reset segment (dan joint-nya) saat SPK berubah
+                  b.segments.map((s) => ({
+                    ...s,
+                    segmentId: "",
+                    jointDari: "",
+                    jointSampai: "",
+                    // Finish tidak boleh tertinggal saat segment direset
+                    status: s.status === "Finish" ? "" : s.status,
+                  }))
+                : // SPK dikosongkan -> detail segment ikut dikosongkan
+                  [emptySegment()],
             },
       ),
     );
@@ -314,21 +318,27 @@ function FormDailyOffice() {
   const removeSpk = (i) =>
     setSpkBlocks((blocks) => blocks.filter((_, idx) => idx !== i));
 
-  /* ---------- Kegiatan lain ---------- */
-  const onKegiatan = (i, e) => {
-    const { name, value } = e.target;
-    setKegiatan((rows) =>
-      rows.map((r, idx) => (idx === i ? { ...r, [name]: value } : r)),
-    );
-  };
-
   /* ---------- Validasi & kirim ---------- */
   const validate = () => {
     if (header.jamPulang <= header.jamMasuk) {
       return "Jam selesai harus lebih besar dari jam mulai.";
     }
-    for (const b of spkBlocks) {
+
+    // Harus ada isi: minimal satu SPK atau keterangan kegiatan lain
+    if (activeBlocks.length === 0 && !kegiatanLain.trim()) {
+      return "Pilih nomor SPK, atau isi keterangan kegiatan lain jika hari ini tidak mengerjakan SPK.";
+    }
+
+    // SPK yang dipilih -> segment, status, dan joint wajib benar
+    for (const b of activeBlocks) {
       for (const s of b.segments) {
+        if (!s.segmentId) {
+          return "Pilih segment pada setiap SPK yang diisi.";
+        }
+        if (!s.status) {
+          return "Pilih status pada setiap segment.";
+        }
+
         const max = fieldJoints[fieldKey(b.spkId, s.segmentId)];
 
         if (max === undefined) {
@@ -372,8 +382,8 @@ function FormDailyOffice() {
       return;
     }
 
-    // Satu baris database per segment
-    const rowsPekerjaan = spkBlocks.flatMap((b) =>
+    // Satu baris database per segment (hanya dari blok yang SPK-nya dipilih)
+    const rowsPekerjaan = activeBlocks.flatMap((b) =>
       b.segments.map((s) => ({
         no_batch: employeeNoBatch,
         report_role: reportRole,
@@ -387,17 +397,16 @@ function FormDailyOffice() {
         notes_report: s.catatan || null,
         status_report: s.status,
         progress: progressOf(b.spkId, s.segmentId),
-        other_activities: null,
         notes_other_activities: null,
         field_obstacle: s.kendala === "ya",
         field_obstacle_note: s.kendala === "ya" ? s.kendalaKet.trim() : null,
       })),
     );
 
-    // Satu baris database per kegiatan lain (yang kategorinya diisi)
-    const rowsKegiatan = kegiatan
-      .filter((k) => k.kategori)
-      .map((k) => ({
+    // Satu baris untuk kegiatan lain (jika keterangannya diisi)
+    const rowsKegiatan = [kegiatanLain.trim()]
+      .filter(Boolean)
+      .map((keterangan) => ({
         no_batch: employeeNoBatch,
         report_role: reportRole,
         report_date: header.tanggal,
@@ -410,8 +419,7 @@ function FormDailyOffice() {
         notes_report: null,
         status_report: null,
         progress: null,
-        other_activities: k.kategori,
-        notes_other_activities: k.keterangan || null,
+        notes_other_activities: keterangan,
         field_obstacle: false,
         field_obstacle_note: null,
       }));
@@ -473,7 +481,7 @@ function FormDailyOffice() {
         catatan: "",
       }));
       setSpkBlocks([emptySpk()]);
-      setKegiatan([emptyKegiatan()]);
+      setKegiatanLain("");
     } catch (err) {
       console.error(err);
       setError("Gagal menyimpan daily: " + err.message);
@@ -607,6 +615,9 @@ function FormDailyOffice() {
                   (segment) =>
                     String(segment.spk_number) === String(block.spkId),
                 );
+                // SPK dipilih -> segment & detail di bawahnya wajib.
+                // SPK kosong -> detail dinonaktifkan dan tidak disimpan.
+                const spkChosen = Boolean(block.spkId);
 
                 return (
                   <div className="df-spk" key={i}>
@@ -624,13 +635,10 @@ function FormDailyOffice() {
                     )}
 
                     <label className="df-field">
-                      <span>
-                        Nomor SPK <span className="df-req">*</span>
-                      </span>
+                      <span>Nomor SPK</span>
                       <select
                         value={block.spkId}
                         onChange={(e) => updateSpk(i, e.target.value)}
-                        required
                       >
                         <option value="">Pilih SPK</option>
                         {spkList.map((spk) => (
@@ -639,6 +647,14 @@ function FormDailyOffice() {
                           </option>
                         ))}
                       </select>
+                      {!spkChosen && (
+                        <small
+                          style={{ display: "block", marginTop: 4, opacity: 0.75 }}
+                        >
+                          Kosongkan jika hari ini tidak mengerjakan SPK, lalu isi
+                          Kegiatan lain di bawah.
+                        </small>
+                      )}
                     </label>
 
                     <div className="df-subhead">
@@ -649,6 +665,7 @@ function FormDailyOffice() {
                         type="button"
                         className="df-btn-outline"
                         onClick={() => addSegment(i)}
+                        disabled={!spkChosen}
                       >
                         + Tambah segment
                       </button>
@@ -684,14 +701,14 @@ function FormDailyOffice() {
                             <label className="df-field df-full">
                               <span>
                                 Kode segment / line number{" "}
-                                <span className="df-req">*</span>
+                                {spkChosen && <span className="df-req">*</span>}
                               </span>
                               <select
                                 name="segmentId"
                                 value={seg.segmentId}
                                 onChange={(e) => updateSegment(i, j, e)}
-                                required
-                                disabled={!block.spkId}
+                                required={spkChosen}
+                                disabled={!spkChosen}
                               >
                                 <option value="">Pilih Segment</option>
                                 {segmentOptions.map((segment) => (
@@ -720,13 +737,15 @@ function FormDailyOffice() {
 
                             <label className="df-field">
                               <span>
-                                Status <span className="df-req">*</span>
+                                Status{" "}
+                                {spkChosen && <span className="df-req">*</span>}
                               </span>
                               <select
                                 name="status"
                                 value={seg.status}
                                 onChange={(e) => updateSegment(i, j, e)}
-                                required
+                                required={spkChosen}
+                                disabled={!spkChosen}
                               >
                                 <option value="">Pilih status</option>
                                 {STATUS_LIST.map((s) => (
@@ -766,7 +785,13 @@ function FormDailyOffice() {
                                 readOnly
                               />
                               {before > 0 && (
-                                <small style={{ display: "block", marginTop: 4, opacity: 0.75 }}>
+                                <small
+                                  style={{
+                                    display: "block",
+                                    marginTop: 4,
+                                    opacity: 0.75,
+                                  }}
+                                >
                                   Sudah dikerjakan di daily sebelumnya: {before}
                                   {fieldMax ? ` dari ${fieldMax}` : ""} joint.
                                 </small>
@@ -783,6 +808,7 @@ function FormDailyOffice() {
                                 max={fieldMax || undefined}
                                 value={seg.jointDari}
                                 onChange={(e) => updateSegment(i, j, e)}
+                                disabled={!spkChosen}
                               />
                             </label>
 
@@ -796,6 +822,7 @@ function FormDailyOffice() {
                                 max={fieldMax || undefined}
                                 value={seg.jointSampai}
                                 onChange={(e) => updateSegment(i, j, e)}
+                                disabled={!spkChosen}
                               />
                             </label>
 
@@ -807,6 +834,7 @@ function FormDailyOffice() {
                                 placeholder="Contoh: foto mid pkm"
                                 value={seg.catatan}
                                 onChange={(e) => updateSegment(i, j, e)}
+                                disabled={!spkChosen}
                               />
                             </label>
 
@@ -824,7 +852,7 @@ function FormDailyOffice() {
                                       display: "inline-flex",
                                       alignItems: "center",
                                       gap: 6,
-                                      cursor: "pointer",
+                                      cursor: spkChosen ? "pointer" : "not-allowed",
                                     }}
                                   >
                                     <input
@@ -838,6 +866,7 @@ function FormDailyOffice() {
                                           kendalaKet: val === "ya" ? seg.kendalaKet : "",
                                         })
                                       }
+                                      disabled={!spkChosen}
                                       style={{ width: "auto" }}
                                     />
                                     {label}
@@ -881,62 +910,30 @@ function FormDailyOffice() {
                 <span className="df-badge">03</span>
                 <div>
                   <h3>Kegiatan lain</h3>
-                  <p>Opsional. Isi jika ada kegiatan di luar pekerjaan SPK.</p>
+                  <p>
+                    {activeBlocks.length > 0
+                      ? "Opsional. Isi jika ada kegiatan di luar pekerjaan SPK."
+                      : "Wajib diisi karena nomor SPK belum dipilih."}
+                  </p>
                 </div>
               </div>
 
-              {kegiatan.map((row, i) => (
-                <div className="df-kegiatan" key={i}>
-                  <div className="df-grid">
-                    <label className="df-field">
-                      <span>Kategori kegiatan</span>
-                      <select
-                        name="kategori"
-                        value={row.kategori}
-                        onChange={(e) => onKegiatan(i, e)}
-                      >
-                        <option value="">Pilih Kategori Kegiatan</option>
-                        {KATEGORI_LAIN.map((k) => (
-                          <option key={k} value={k}>
-                            {k}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <label className="df-field">
-                      <span>Keterangan (opsional)</span>
-                      <input
-                        type="text"
-                        name="keterangan"
-                        placeholder="Keterangan"
-                        value={row.keterangan}
-                        onChange={(e) => onKegiatan(i, e)}
-                      />
-                    </label>
-                  </div>
-                  {kegiatan.length > 1 && (
-                    <div className="df-kegiatan-remove">
-                      <button
-                        type="button"
-                        className="df-btn-danger"
-                        onClick={() =>
-                          setKegiatan(kegiatan.filter((_, idx) => idx !== i))
-                        }
-                      >
-                        Hapus kegiatan
-                      </button>
-                    </div>
-                  )}
-                </div>
-              ))}
-
-              <button
-                type="button"
-                className="df-btn-dashed"
-                onClick={() => setKegiatan([...kegiatan, emptyKegiatan()])}
-              >
-                + Tambah kegiatan
-              </button>
+              <div className="df-grid">
+                <label className="df-field df-full">
+                  <span>
+                    Keterangan kegiatan{" "}
+                    {activeBlocks.length === 0 && <span className="df-req">*</span>}
+                  </span>
+                  <input
+                    type="text"
+                    name="kegiatanLain"
+                    placeholder="Contoh: copy data tim lapangan"
+                    value={kegiatanLain}
+                    onChange={(e) => setKegiatanLain(e.target.value)}
+                    required={activeBlocks.length === 0}
+                  />
+                </label>
+              </div>
             </section>
 
             {/* ===== 04 JAM KERJA DAN CATATAN ===== */}
