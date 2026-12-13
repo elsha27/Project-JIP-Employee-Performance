@@ -1,166 +1,67 @@
 import { supabase } from "./supabase";
 import {
-  buildFieldSegmentInfo,
   buildPerformanceRecord,
-  buildSegmentRecord,
-  buildWorkItems,
-  calculateMonthlyPerformance,
-  calculateStandards,
+  calculateRoleMonth,
   fetchAllPages,
-  fetchEmployeeRoleInfo,
-  fetchFieldRowsBySpk,
+  fetchBatchesWithRole,
   fetchHolidayDateSet,
-  fetchOtherRoleDailyRows,
+  lastCalculationDate,
+  fetchMonthDailyRows,
   formatISODate,
-  getStandardWindow,
-  makeSegmentKey,
   sliceDay,
-  workedTotalsUntil,
 } from "./officePerformanceShared";
 
 /* =====================================================================
    PERFORMANCE ADMIN (berdiri sendiri, tidak berbagi alur dengan Drafter)
 
-   Alur: Lapangan Finish -> Admin Finish
-   - Hitungan mulai: tanggal Finish TERAKHIR dari tim lapangan untuk segment itu
-     (field_daily_reports, status Finish).
-   - Hitungan selesai: tanggal Finish pertama dari admin (daily_report_office,
-     report_role = ADMIN, status_report = Finish) pada atau sesudah tanggal mulai.
-   - Volume kerja: length dari rentang joint yang diinput admin (length segment dari
-     laporan lapangan), dicatat pada hari pekerjaan dilakukan.
-   - Standar dihitung dari seluruh data ADMIN dalam 3 bulan terakhir.
+   - Volume kerja = JOINT yang dikerjakan (jumlah rentang joint dari semua daily bulan itu).
+   - Poin bulanan = joint x 70% + skor kehadiran x 30%
+       skor kehadiran = hari hadir / hari kerja x 100 + 5 per hari lembur
+   - Standar bulan itu = rata-rata joint per hari dan segment per hari seluruh admin
+     (dibagi hari kerja penuh, termasuk hari tidak masuk).
+   - Karena standar berasal dari seluruh admin, setiap daily yang masuk menghitung ulang
+     bulan itu untuk SEMUA admin lalu menyimpan snapshot baru per orang.
    ===================================================================== */
 
-const DAILY_TABLE = "daily_report_office";
 const PERFORMANCE_TABLE = "admin_performance_records";
 const REPORT_ROLE = "ADMIN";
-
-async function fetchAdminDailyRows(windowStart, windowEnd) {
-  return fetchAllPages(() =>
-    supabase
-      .from(DAILY_TABLE)
-      .select(
-        "daily_admin_id, no_batch, report_date, spk_number, work_order, start_joint, end_joint, status_report, field_obstacle",
-      )
-      .eq("report_role", REPORT_ROLE)
-      .gte("report_date", windowStart)
-      .lte("report_date", windowEnd)
-      .order("report_date", { ascending: true })
-      .order("daily_admin_id", { ascending: true }),
-  );
-}
-
-// satu baris per (admin + segment) yang sudah Finish di sisi admin
-export function buildAdminSegmentRecords({ adminDailyRows, fieldSegmentInfo, workItems, holidays }) {
-  const obstacleKeys = new Set();
-  const finishDatesByPersonSegment = {};
-
-  adminDailyRows.forEach((row) => {
-    if (!row.spk_number || !row.work_order) return;
-    const personSegmentKey = `${row.no_batch}|${makeSegmentKey(row.spk_number, row.work_order)}`;
-    if (row.field_obstacle === true) obstacleKeys.add(personSegmentKey);
-    if (row.status_report === "Finish") {
-      if (!finishDatesByPersonSegment[personSegmentKey]) finishDatesByPersonSegment[personSegmentKey] = [];
-      finishDatesByPersonSegment[personSegmentKey].push(sliceDay(row.report_date));
-    }
-  });
-
-  const records = [];
-  Object.entries(finishDatesByPersonSegment).forEach(([personSegmentKey, finishDates]) => {
-    const [noBatch, spkNumber, workOrder] = personSegmentKey.split("|");
-    const fieldInfo = fieldSegmentInfo[makeSegmentKey(spkNumber, workOrder)];
-    if (!fieldInfo || !fieldInfo.fieldFinishDate) return; // belum ada Finish dari lapangan: tidak ada titik mulai
-
-    const finishDate = [...finishDates].sort().find((date) => date >= fieldInfo.fieldFinishDate);
-    if (!finishDate) return;
-
-    const worked = workedTotalsUntil({
-      workItems,
-      noBatch,
-      spkNumber,
-      workOrder,
-      untilDate: finishDate,
-      fieldSegmentInfo,
-    });
-
-    records.push(
-      buildSegmentRecord({
-        noBatch,
-        spkNumber: Number(spkNumber),
-        workOrder: Number(workOrder),
-        startDate: fieldInfo.fieldFinishDate,
-        finishDate,
-        jointsWorked: worked.jointsWorked,
-        lengthWorked: worked.lengthWorked,
-        hasObstacle: obstacleKeys.has(personSegmentKey),
-        holidays,
-      }),
-    );
-  });
-  return records;
-}
+const WORK_UNIT = "joint";
 
 /* Dipanggil setelah daily ADMIN berhasil disubmit */
 export async function calculateAndSaveAdminPerformance(batch, triggerDate) {
   const monthKey = triggerDate.slice(0, 7);
   const today = formatISODate(new Date());
-  const { windowStart, windowEnd } = getStandardWindow(monthKey, today);
+  const lastDate = today < triggerDate ? triggerDate : today;
 
   const holidays = await fetchHolidayDateSet();
-  const roleInfo = await fetchEmployeeRoleInfo(batch);
-  const otherRoleDailyRows = await fetchOtherRoleDailyRows(batch, "DRAFTER", monthKey, windowEnd);
-  const adminDailyRows = await fetchAdminDailyRows(windowStart, windowEnd);
+  const allRows = await fetchMonthDailyRows(monthKey, lastDate);
+  const roleRows = allRows.filter((row) => String(row.report_role ?? "").toUpperCase() === REPORT_ROLE);
 
-  const fieldRows = await fetchFieldRowsBySpk(adminDailyRows.map((row) => row.spk_number));
-  const fieldSegmentInfo = buildFieldSegmentInfo(fieldRows);
-
-  const workItems = buildWorkItems({ dailyRows: adminDailyRows, fieldSegmentInfo });
-  const segmentRecords = buildAdminSegmentRecords({
-    adminDailyRows,
-    fieldSegmentInfo,
-    workItems,
-    holidays,
-  });
-
-  // hari hadir seluruh admin dalam jendela = penyebut standar joint per hari
-  const presentPersonDayCount = new Set(
-    adminDailyRows.map((row) => `${row.no_batch}|${sliceDay(row.report_date)}`),
-  ).size;
-
-  const standards = calculateStandards({
-    segmentRecords,
-    workItems,
-    presentPersonDayCount,
-    windowStart,
-    windowEnd,
-  });
-
-  const result = calculateMonthlyPerformance({
-    ownDailyRows: adminDailyRows.filter((row) => row.no_batch === batch),
-    ownSegmentRecords: segmentRecords.filter((record) => record.noBatch === batch),
-    ownWorkItems: workItems.filter((item) => item.noBatch === batch),
-    standards,
-    holidays,
+  const results = calculateRoleMonth({
+    unit: WORK_UNIT,
     monthKey,
     today,
-    otherRoleDailyRows,
-    isPrimaryRole: roleInfo.primaryRole == null || roleInfo.primaryRole === "ADMIN",
+    holidays,
+    roleRows,
+    allRows,
+    extraBatches: [batch],
   });
 
+  const records = results.map((result) => buildPerformanceRecord(triggerDate, result));
+  if (records.length === 0) return null;
+
   // riwayat: baris terbaru = performance saat ini
-  const { error } = await supabase
-    .from(PERFORMANCE_TABLE)
-    .insert([buildPerformanceRecord(batch, triggerDate, result)]);
+  const { error } = await supabase.from(PERFORMANCE_TABLE).insert(records);
   if (error) throw error;
 
-  return result;
+  return results.find((result) => result.noBatch === batch) ?? null;
 }
 
-/* Hitung ulang semua bulan yang punya daily untuk satu admin (mengisi ulang riwayat) */
+/* Hitung ulang semua bulan yang punya daily Admin (mengisi ulang riwayat) */
 export async function recalculateAdminPerformanceForAllMonths(batch) {
   const rows = await fetchAllPages(() =>
     supabase
-      .from(DAILY_TABLE)
+      .from("daily_report_office")
       .select("daily_admin_id, report_date")
       .eq("no_batch", batch)
       .eq("report_role", REPORT_ROLE)
@@ -178,4 +79,61 @@ export async function recalculateAdminPerformanceForAllMonths(batch) {
   for (const monthKey of Object.keys(latestDateByMonth).sort()) {
     await calculateAndSaveAdminPerformance(batch, latestDateByMonth[monthKey]);
   }
+}
+
+/* HITUNG ULANG SEMUA: seluruh bulan dan seluruh karyawan dihitung dari data daily,
+   lalu snapshot lama diganti. Dipakai setelah kode perhitungan diubah atau data daily dikoreksi.
+   Data baru dihitung dulu; snapshot lama baru dihapus kalau perhitungan berhasil. */
+export async function recalculateAllAdminPerformanceFromScratch() {
+  const today = formatISODate(new Date());
+  const holidays = await fetchHolidayDateSet();
+  const roleBatches = await fetchBatchesWithRole(REPORT_ROLE);
+
+  const dateRows = await fetchAllPages(() =>
+    supabase
+      .from("daily_report_office")
+      .select("daily_admin_id, report_date")
+      .eq("report_role", REPORT_ROLE)
+      .order("report_date", { ascending: true })
+      .order("daily_admin_id", { ascending: true }),
+  );
+  const latestDateByMonth = {};
+  dateRows.forEach((row) => {
+    const date = sliceDay(row.report_date);
+    const monthKey = date.slice(0, 7);
+    if (!latestDateByMonth[monthKey] || date > latestDateByMonth[monthKey]) latestDateByMonth[monthKey] = date;
+  });
+
+  const records = [];
+  for (const monthKey of Object.keys(latestDateByMonth).sort()) {
+    const allRows = await fetchMonthDailyRows(monthKey, lastCalculationDate(monthKey, today));
+    const roleRows = allRows.filter((row) => String(row.report_role ?? "").toUpperCase() === REPORT_ROLE);
+
+    // orang berperan ganda yang hanya punya daily di peran lain: tampil sebagai absensi saja
+    const extraBatches = [...new Set(allRows.map((row) => row.no_batch))].filter((id) => roleBatches.has(id));
+
+    const results = calculateRoleMonth({
+      unit: WORK_UNIT,
+      monthKey,
+      today,
+      holidays,
+      roleRows,
+      allRows,
+      extraBatches,
+    });
+    results.forEach((result) => records.push(buildPerformanceRecord(latestDateByMonth[monthKey], result)));
+  }
+
+  // semua perhitungan berhasil: ganti snapshot lama
+  const { error: deleteError } = await supabase
+    .from(PERFORMANCE_TABLE)
+    .delete()
+    .neq("id", "00000000-0000-0000-0000-000000000000");
+  if (deleteError) throw deleteError;
+
+  for (let start = 0; start < records.length; start += 500) {
+    const { error } = await supabase.from(PERFORMANCE_TABLE).insert(records.slice(start, start + 500));
+    if (error) throw error;
+  }
+  return { months: Object.keys(latestDateByMonth).length, records: records.length };
 }

@@ -3,47 +3,28 @@ import { supabase } from "./supabase";
 /* =====================================================================
    BERKAS BERSAMA PERFORMANCE KANTOR (netral, TANPA parameter peran)
 
-   Isi berkas ini hanya hal yang benar-benar identik untuk Admin dan Drafter:
-   konfigurasi bobot, helper tanggal, pembagi halaman Supabase, rumus murni
-   (standar dan nilai bulanan), serta helper tampilan. Alur data masing-masing
-   peran ada di adminPerformanceCalculation dan drafterPerformanceCalculation.
-
-   ALUR PENILAIAN
-   - Indikator: kecepatan 45%, volume kerja 30% (diukur dengan LENGTH), absensi 25%.
-   - Length per segment = jumlah total_length dari laporan lapangan. Length yang
-     dikerjakan = joint unik yang diinput orang itu x (length segment / joint segment).
-   - Volume kerja dicatat pada hari pekerjaan dilakukan (status apa pun).
-     Kecepatan dicatat saat segment Finish, berbobot length yang dikerjakan.
-   - Standar (hari per length dan length per hari) DIHITUNG OTOMATIS dari data
-     nyata peran yang sama, jendela 3 bulan bergulir. Tidak ada angka tetap.
-   - Poin harian dijumlah per bulan, baru dijadikan persen:
-       persentase = total poin bulan ÷ (standar length per hari × hari kerja) × 100
+   ATURAN PENILAIAN (versi 2)
+   - Admin  : volume kerja = JOINT yang dikerjakan.
+     Drafter: volume kerja = LENGTH yang dikerjakan.
+     Joint dihitung dari rentang joint (dari-sampai) tiap input daily, dijumlah per hari.
+     Length = joint x (total length segment / total joint segment) dari laporan lapangan.
+   - Poin bulanan = volume x 70% + skor kehadiran x 30%
+       skor kehadiran = hari hadir / hari kerja x 100  + 5 per hari lembur
+   - Hari kerja = seluruh hari kerja bulan itu (kalau bulan berjalan: sampai hari ini),
+     jadi hari tidak masuk tetap ikut sebagai pembagi.
+   - Standar PER BULAN (per peran) = rata-rata seluruh orang di peran itu dari
+       volume / hari kerja   (joint atau length per hari)
+       segment / hari kerja  (jumlah segment yang dikerjakan per hari)
+   - Yang volume per harinya di bawah standar ditandai "Di bawah standar".
+   - Karyawan berperan ganda: kehadirannya dihitung dari daily di peran mana pun.
+     Bulan tanpa daily di suatu peran hanya menampilkan kehadiran (tidak masuk standar).
    ===================================================================== */
 
 /* ---------- konfigurasi ---------- */
-export const WEIGHT_SPEED = 0.45;
-export const WEIGHT_VOLUME = 0.3;
-export const WEIGHT_ATTENDANCE = 0.25;
-export const SPEED_RATIO_MAXIMUM = 1.2;
-export const NOMINAL_LENGTH_PER_DAY_FOR_POINTS = 100; // satuan sementara kalau standar length per hari belum ada
-export const OVERTIME_BONUS_RATIO = 0.1; // per hari lembur = 0,10 x standar joint per hari
-export const EVALUATION_THRESHOLD_PERCENTAGE = 90;
-export const MINIMUM_SEGMENTS_FOR_RELIABLE_STANDARD = 10;
-export const STANDARD_WINDOW_MONTHS = 3;
+export const WEIGHT_VOLUME = 0.7;
+export const WEIGHT_ATTENDANCE = 0.3;
+export const OVERTIME_ATTENDANCE_BONUS = 5; // ditambah ke skor kehadiran (skala 0-100) per hari lembur
 export const SUPABASE_PAGE_SIZE = 1000;
-
-export const PERFORMANCE_CATEGORIES = [
-  { minimumPercentage: 90, label: "Sangat Baik" },
-  { minimumPercentage: 80, label: "Baik" },
-  { minimumPercentage: 70, label: "Cukup" },
-];
-export const PERFORMANCE_CATEGORY_LOWEST = "Kurang";
-
-export const performanceCategoryOf = (percentage) => {
-  if (percentage == null || Number.isNaN(Number(percentage))) return null;
-  const found = PERFORMANCE_CATEGORIES.find((c) => Number(percentage) >= c.minimumPercentage);
-  return found ? found.label : PERFORMANCE_CATEGORY_LOWEST;
-};
 
 /* ---------- helper tanggal (format YYYY-MM-DD, zona waktu lokal) ---------- */
 const padTwoDigits = (n) => String(n).padStart(2, "0");
@@ -62,6 +43,8 @@ export const firstDayOfMonthShifted = (monthKey, deltaMonths) => {
   const [year, month] = monthKey.split("-").map(Number);
   return formatISODate(new Date(year, month - 1 + deltaMonths, 1));
 };
+// pembulatan ke atas untuk angka per hari dan standar (tanpa koma)
+export const roundUpWhole = (n) => (n == null ? null : Math.ceil(Number(n) - 1e-9));
 export const roundTwoDecimals = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
 export const makeSegmentKey = (spkNumber, workOrder) => `${spkNumber}|${workOrder}`;
 
@@ -105,15 +88,6 @@ export const processingDays = (start, end, holidays) => {
   return workingDaysBetween(start, end, holidays) + (isWorkingISO(end, holidays) ? 0 : 1);
 };
 
-/* ---------- jendela data untuk standar ---------- */
-export const getStandardWindow = (monthKey, today) => {
-  const monthEnd = lastDayOfMonth(monthKey);
-  return {
-    windowStart: firstDayOfMonthShifted(monthKey, -(STANDARD_WINDOW_MONTHS - 1)),
-    windowEnd: today < monthEnd ? today : monthEnd,
-  };
-};
-
 /* ---------- akses data Supabase yang netral ---------- */
 
 // membaca semua halaman (batas bawaan Supabase 1000 baris per permintaan)
@@ -137,37 +111,6 @@ export async function fetchHolidayDateSet() {
     return new Set();
   }
   return new Set((data ?? []).map((row) => sliceDay(row.holiday_date)));
-}
-
-// peran yang dimiliki karyawan: posisi utama + peran tambahan (is_admin / is_drafter)
-export async function fetchEmployeeRoleInfo(noBatch) {
-  const { data, error } = await supabase
-    .from("employees")
-    .select("employee_position, is_admin, is_drafter")
-    .eq("no_batch", noBatch)
-    .maybeSingle();
-  if (error) throw error;
-  const position = String(data?.employee_position ?? "").trim().toUpperCase();
-  return {
-    primaryRole: position === "ADMIN" || position === "DRAFTER" ? position : null,
-    hasAdminRole: position === "ADMIN" || data?.is_admin === true,
-    hasDrafterRole: position === "DRAFTER" || data?.is_drafter === true,
-  };
-}
-
-// daily orang ini yang dikirim sebagai PERAN LAIN pada bulan itu (dasar absensi lintas peran)
-export async function fetchOtherRoleDailyRows(noBatch, otherReportRole, monthKey, windowEnd) {
-  return fetchAllPages(() =>
-    supabase
-      .from("daily_report_office")
-      .select("daily_admin_id, report_date")
-      .eq("no_batch", noBatch)
-      .eq("report_role", otherReportRole)
-      .gte("report_date", `${monthKey}-01`)
-      .lte("report_date", windowEnd)
-      .order("report_date", { ascending: true })
-      .order("daily_admin_id", { ascending: true }),
-  );
 }
 
 // semua laporan lapangan (status apa pun) untuk daftar SPK, dipecah per 100 SPK
@@ -216,9 +159,49 @@ export const buildFieldSegmentInfo = (fieldRows) => {
   return infoBySegment;
 };
 
-// volume kerja: joint UNIK yang dikerjakan tiap orang per hari per segment.
-// Joint yang sudah pernah dikerjakan orang yang sama (misalnya revisi) tidak dihitung dua kali.
-// length dikerjakan = joint baru x (length segment / joint segment)
+// semua daily kantor (semua peran) pada satu bulan sampai tanggal akhir hitung
+export async function fetchMonthDailyRows(monthKey, lastDate) {
+  return fetchAllPages(() =>
+    supabase
+      .from("daily_report_office")
+      .select(
+        "daily_admin_id, no_batch, report_date, report_role, spk_number, work_order, start_joint, end_joint, status_report",
+      )
+      .gte("report_date", `${monthKey}-01`)
+      .lte("report_date", lastDate)
+      .order("report_date", { ascending: true })
+      .order("daily_admin_id", { ascending: true }),
+  );
+}
+
+// karyawan yang memiliki suatu peran (posisi utama atau peran tambahan)
+export async function fetchBatchesWithRole(roleName) {
+  const { data, error } = await supabase
+    .from("employees")
+    .select("no_batch, employee_position, is_admin, is_drafter");
+  if (error) throw error;
+  return new Set(
+    (data ?? [])
+      .filter((row) => {
+        const position = String(row.employee_position ?? "").trim().toUpperCase();
+        const flag = roleName === "ADMIN" ? row.is_admin : row.is_drafter;
+        return position === roleName || flag === true;
+      })
+      .map((row) => row.no_batch),
+  );
+}
+
+// tanggal akhir hitung: bulan berjalan sampai hari ini, bulan lalu sampai akhir bulan
+export const lastCalculationDate = (monthKey, today) => {
+  const monthEnd = lastDayOfMonth(monthKey);
+  return today < monthEnd ? today : monthEnd;
+};
+
+/* =====================================================================
+   VOLUME KERJA PER HARI PER SEGMENT
+   Joint UNIK yang dikerjakan tiap orang (joint yang sudah pernah diinput orang
+   yang sama pada segment yang sama, misalnya revisi, tidak dihitung dua kali).
+   ===================================================================== */
 const MAXIMUM_JOINT_RANGE_SIZE = 100000;
 export function buildWorkItems({ dailyRows, fieldSegmentInfo }) {
   const usableRows = dailyRows
@@ -259,7 +242,7 @@ export function buildWorkItems({ dailyRows, fieldSegmentInfo }) {
 
     const date = sliceDay(row.report_date);
     const itemKey = `${personSegmentKey}|${date}`;
-    const lengthPerJoint = fieldSegmentInfo[segmentKey]?.lengthPerJoint ?? 0;
+    const lengthPerJoint = fieldSegmentInfo?.[segmentKey]?.lengthPerJoint ?? 0;
     if (!itemsByKey[itemKey]) {
       itemsByKey[itemKey] = {
         noBatch: row.no_batch,
@@ -268,351 +251,175 @@ export function buildWorkItems({ dailyRows, fieldSegmentInfo }) {
         workOrder: Number(row.work_order),
         jointsWorked: 0,
         lengthWorked: 0,
+        lengthMissing: lengthPerJoint <= 0,
+        ranges: [],
+        status: null,
       };
     }
-    itemsByKey[itemKey].jointsWorked += newJoints;
-    itemsByKey[itemKey].lengthWorked += newJoints * lengthPerJoint;
+    const item = itemsByKey[itemKey];
+    item.jointsWorked += newJoints;
+    item.lengthWorked += newJoints * lengthPerJoint;
+    item.ranges.push(`${row.start_joint}-${row.end_joint}`);
+    item.status = row.status_report ?? item.status;
   });
 
   return Object.values(itemsByKey);
 }
 
-// joint dan length yang sudah dikerjakan satu orang pada satu segment sampai tanggal Finish.
-// Kalau tidak ada rentang joint yang tercatat, dipakai seluruh segment (cadangan).
-export function workedTotalsUntil({ workItems, noBatch, spkNumber, workOrder, untilDate, fieldSegmentInfo }) {
-  let jointsWorked = 0;
-  let lengthWorked = 0;
-  workItems.forEach((item) => {
-    if (
-      item.noBatch === noBatch &&
-      item.spkNumber === Number(spkNumber) &&
-      item.workOrder === Number(workOrder) &&
-      item.date <= untilDate
-    ) {
-      jointsWorked += item.jointsWorked;
-      lengthWorked += item.lengthWorked;
-    }
-  });
-  if (jointsWorked > 0) return { jointsWorked, lengthWorked };
-  const info = fieldSegmentInfo[makeSegmentKey(spkNumber, workOrder)];
-  return { jointsWorked: info?.totalJoints ?? 0, lengthWorked: info?.totalLength ?? 0 };
-}
-
-// satu segment yang diselesaikan satu orang
-export const buildSegmentRecord = ({
-  noBatch,
-  spkNumber,
-  workOrder,
-  startDate,
-  finishDate,
-  jointsWorked,
-  lengthWorked,
-  hasObstacle,
-  holidays,
-}) => ({
-  noBatch,
-  spkNumber,
-  workOrder,
-  startDate,
-  finishDate,
-  jointsWorked,
-  lengthWorked,
-  hasObstacle,
-  actualWorkingDays: Math.max(1, processingDays(startDate, finishDate, holidays)),
-});
-
 /* =====================================================================
-   RUMUS MURNI
+   RUMUS MURNI: hasil satu peran untuk satu bulan, SEMUA orang sekaligus
+   (standar berasal dari rata-rata seluruh orang, jadi harus dihitung bersama)
+
+   unit: "joint" (Admin) atau "length" (Drafter)
+   roleRows: daily peran ini pada bulan itu (semua orang)
+   allRows : daily semua peran pada bulan itu (untuk kehadiran lintas peran)
+   extraBatches: orang yang harus ikut dihitung walau tidak punya daily di peran ini
    ===================================================================== */
-
-// standar tim dari data nyata (satu peran, dalam jendela tanggal)
-export function calculateStandards({
-  segmentRecords,
-  workItems,
-  presentPersonDayCount,
-  windowStart,
-  windowEnd,
-}) {
-  const recordsInWindow = segmentRecords.filter(
-    (record) =>
-      record.finishDate >= windowStart && record.finishDate <= windowEnd && record.lengthWorked > 0,
-  );
-  const recordsWithoutObstacle = recordsInWindow.filter((record) => !record.hasObstacle);
-  const speedBasis = recordsWithoutObstacle.length > 0 ? recordsWithoutObstacle : recordsInWindow;
-
-  const totalLengthForSpeed = speedBasis.reduce((sum, record) => sum + record.lengthWorked, 0);
-  const totalWorkingDays = speedBasis.reduce((sum, record) => sum + record.actualWorkingDays, 0);
-  const totalLengthWorked = workItems
-    .filter((item) => item.date >= windowStart && item.date <= windowEnd)
-    .reduce((sum, item) => sum + item.lengthWorked, 0);
-
-  return {
-    // hari per length = total hari pengerjaan / total length segment yang Finish
-    standardDaysPerLength: totalLengthForSpeed > 0 ? totalWorkingDays / totalLengthForSpeed : null,
-    // length per hari = total length yang dikerjakan / total hari hadir semua karyawan
-    standardLengthPerDay:
-      presentPersonDayCount > 0 && totalLengthWorked > 0 ? totalLengthWorked / presentPersonDayCount : null,
-    sampleSegments: speedBasis.length,
-    samplePersonDays: presentPersonDayCount,
-    isProvisional: speedBasis.length < MINIMUM_SEGMENTS_FOR_RELIABLE_STANDARD,
-  };
-}
-
-// nilai satu orang untuk satu bulan: poin harian lalu persen bulanan
-export function calculateMonthlyPerformance({
-  ownDailyRows,
-  ownSegmentRecords,
-  ownWorkItems = [],
-  standards,
-  holidays,
+export function calculateRoleMonth({
+  unit,
   monthKey,
   today,
-  otherRoleDailyRows = [], // daily orang ini di peran lain (karyawan berperan ganda)
-  isPrimaryRole = true, // true kalau peran ini = posisi utama karyawan
+  holidays,
+  roleRows,
+  allRows,
+  fieldSegmentInfo = {},
+  extraBatches = [],
 }) {
-  const monthStart = `${monthKey}-01`;
-  const monthEnd = lastDayOfMonth(monthKey);
-  const asOfDate = today < monthEnd ? today : monthEnd;
+  const lastDate = lastCalculationDate(monthKey, today);
+  const workingDays = workingDaysInRange(`${monthKey}-01`, lastDate, holidays);
+  const toUnits = (item) => (unit === "length" ? item.lengthWorked : item.jointsWorked);
 
-  const presentDates = new Set(
-    ownDailyRows
-      .map((row) => sliceDay(row.report_date))
-      .filter((date) => date >= monthStart && date <= asOfDate),
-  );
+  const workItems = buildWorkItems({ dailyRows: roleRows, fieldSegmentInfo });
 
-  let ownPresentWorkingDays = 0;
-  let overtimeDaysWorked = 0;
-  presentDates.forEach((date) => {
-    if (isWorkingISO(date, holidays)) ownPresentWorkingDays += 1;
-    else overtimeDaysWorked += 1;
+  const roleDatesByBatch = {};
+  roleRows.forEach((row) => {
+    if (!roleDatesByBatch[row.no_batch]) roleDatesByBatch[row.no_batch] = new Set();
+    roleDatesByBatch[row.no_batch].add(sliceDay(row.report_date));
   });
-  const workingDays = workingDaysInRange(monthStart, asOfDate, holidays);
+  const anyRoleDatesByBatch = {};
+  allRows.forEach((row) => {
+    if (!anyRoleDatesByBatch[row.no_batch]) anyRoleDatesByBatch[row.no_batch] = new Set();
+    anyRoleDatesByBatch[row.no_batch].add(sliceDay(row.report_date));
+  });
 
-  // hari kerja yang hanya dikerjakan di PERAN LAIN: peran ini tetap dapat kehadiran penuh,
-  // tetapi hanya dinilai absensinya (poin yang diharapkan = poin yang didapat, jadi netral)
-  const crossRoleDates = [...new Set(otherRoleDailyRows.map((row) => sliceDay(row.report_date)))]
-    .filter(
-      (date) =>
-        date >= monthStart &&
-        date <= asOfDate &&
-        !presentDates.has(date) &&
-        isWorkingISO(date, holidays),
-    )
-    .sort();
-  const crossRoleWorkingDays = crossRoleDates.length;
-  const daysPresent = ownPresentWorkingDays + crossRoleWorkingDays;
+  const batches = [...new Set([...Object.keys(roleDatesByBatch), ...extraBatches])];
 
-  // tidak ada satu pun daily di peran ini selama bulan itu: hanya kehadiran yang ditampilkan,
-  // tanpa persentase (tidak ada pekerjaan yang bisa dibandingkan) dan tidak masuk kumulatif
-  const attendanceOnly = presentDates.size === 0 && crossRoleWorkingDays > 0;
+  const people = batches.map((noBatch) => {
+    const roleDates = roleDatesByBatch[noBatch] ?? new Set();
+    const hasRoleData = roleDates.size > 0;
+    const attendanceDates = [...(anyRoleDatesByBatch[noBatch] ?? new Set())].sort();
+    const ownItems = workItems.filter((item) => item.noBatch === noBatch);
 
-  // hari kerja tanpa daily di peran mana pun: hanya dibebankan ke peran utama
-  const absentWorkingDays = Math.max(0, workingDays - daysPresent);
-  const chargedAbsentDays = isPrimaryRole ? absentWorkingDays : 0;
+    let daysPresent = 0;
+    let overtimeDays = 0;
+    const dailies = attendanceDates.map((date) => {
+      const working = isWorkingISO(date, holidays);
+      const crossRole = !roleDates.has(date);
+      const items = ownItems.filter((item) => item.date === date);
+      const units = items.reduce((sum, item) => sum + toUnits(item), 0);
+      const overtime = !working;
+      if (working) daysPresent += 1;
+      else if (!crossRole) overtimeDays += 1;
 
-  const { standardDaysPerLength, standardLengthPerDay } = standards;
-  // Poin harian SELALU dihitung. Kalau standar length per hari belum ada (belum ada length yang
-  // dikerjakan), dipakai satuan sementara 100 supaya poin absensi tetap muncul. Total bulanan dan
-  // persentase baru ditampilkan setelah standar nyata tersedia. Kalau standar hari per length
-  // belum ada (belum ada segment Finish untuk dibandingkan), kecepatan dihitung 0.
-  const hasRealStandard = standardLengthPerDay != null;
-  const pointUnit = hasRealStandard ? standardLengthPerDay : NOMINAL_LENGTH_PER_DAY_FOR_POINTS;
-  const pointsAvailable = true;
-  const daysPerLengthForSpeed = standardDaysPerLength ?? 0;
-
-  const segmentsOfMonth = ownSegmentRecords.filter(
-    (record) => record.finishDate >= monthStart && record.finishDate <= asOfDate,
-  );
-  const workItemsOfMonth = ownWorkItems.filter(
-    (item) => item.date >= monthStart && item.date <= asOfDate,
-  );
-  const allDates = new Set([
-    ...presentDates,
-    ...segmentsOfMonth.map((record) => record.finishDate),
-    ...workItemsOfMonth.map((item) => item.date),
-  ]);
-
-  let totalSpeedPoints = 0;
-  let totalVolumePoints = 0;
-  let totalAttendancePoints = 0;
-  let totalWeightedDailyPoints = 0;
-
-  const ownDailies = [...allDates].sort().map((date) => {
-    const overtime = !isWorkingISO(date, holidays);
-    let dailySpeedPoints = 0;
-    let dailyVolumePoints = 0;
-
-    // kecepatan: segment yang Finish pada tanggal ini, berbobot length yang dikerjakan
-    const segments = segmentsOfMonth
-      .filter((record) => record.finishDate === date)
-      .map((record) => {
-        let standardDaysForSegment = null;
-        let speedRatio = null;
-        let speedRatioCapped = false;
-        let speedPoints = null;
-
-        if (pointsAvailable) {
-          standardDaysForSegment = record.lengthWorked * daysPerLengthForSpeed;
-          if (standardDaysPerLength == null) {
-            speedRatio = 0; // belum ada pembanding kecepatan
-          } else if (record.hasObstacle) {
-            speedRatio = 1; // kendala lapangan: tidak mengurangi nilai
-          } else {
-            const rawRatio = standardDaysForSegment / record.actualWorkingDays;
-            speedRatioCapped = rawRatio > SPEED_RATIO_MAXIMUM;
-            speedRatio = Math.min(SPEED_RATIO_MAXIMUM, rawRatio);
-          }
-          speedPoints = record.lengthWorked * speedRatio;
-          dailySpeedPoints += speedPoints;
-        }
-
-        return {
-          spk_number: record.spkNumber,
-          work_order: record.workOrder,
-          joints_worked: record.jointsWorked,
-          length_worked: roundTwoDecimals(record.lengthWorked),
-          start_date: record.startDate,
-          finish_date: record.finishDate,
-          standard_days:
-            standardDaysForSegment == null || standardDaysPerLength == null
-              ? null
-              : roundTwoDecimals(standardDaysForSegment),
-          actual_working_days: record.actualWorkingDays,
-          speed_ratio: speedRatio == null ? null : roundTwoDecimals(speedRatio),
-          speed_ratio_capped: speedRatioCapped,
-          speed_points: speedPoints == null ? null : roundTwoDecimals(speedPoints),
-          obstacle: record.hasObstacle,
-          length_missing: record.lengthWorked === 0,
-        };
-      });
-
-    // volume kerja: length yang dikerjakan pada tanggal ini (status apa pun)
-    const works = workItemsOfMonth
-      .filter((item) => item.date === date)
-      .map((item) => {
-        dailyVolumePoints += item.lengthWorked;
-        return {
+      // poin harian BELUM berbobot: bobot 70% / 30% baru diterapkan setelah sebulan
+      const volumePoints = units;
+      const attendanceScoreOfDay = working
+        ? workingDays > 0
+          ? 100 / workingDays
+          : 0
+        : crossRole
+          ? 0
+          : OVERTIME_ATTENDANCE_BONUS;
+      const attendancePoints = attendanceScoreOfDay;
+      return {
+        date,
+        overtime,
+        cross_role: crossRole,
+        units,
+        segments: items.length,
+        volume_points: roundTwoDecimals(volumePoints),
+        attendance_points: roundTwoDecimals(attendancePoints),
+        total_points: roundTwoDecimals(volumePoints + attendancePoints),
+        works: items.map((item) => ({
           spk_number: item.spkNumber,
           work_order: item.workOrder,
+          joint_ranges: item.ranges.join(", "),
           joints_worked: item.jointsWorked,
           length_worked: roundTwoDecimals(item.lengthWorked),
-          length_missing: item.lengthWorked === 0,
-        };
-      });
+          length_missing: unit === "length" && item.lengthMissing,
+          status: item.status,
+        })),
+      };
+    });
 
-    const dailyAttendancePoints =
-      pointsAvailable && presentDates.has(date) && !overtime ? pointUnit : 0;
-
-    let dailyTotalPoints = null;
-    if (pointsAvailable) {
-      dailyTotalPoints =
-        WEIGHT_SPEED * dailySpeedPoints +
-        WEIGHT_VOLUME * dailyVolumePoints +
-        WEIGHT_ATTENDANCE * dailyAttendancePoints;
-      totalWeightedDailyPoints += dailyTotalPoints;
-    }
-    totalSpeedPoints += dailySpeedPoints;
-    totalVolumePoints += dailyVolumePoints;
-    totalAttendancePoints += dailyAttendancePoints;
+    const totalUnits = ownItems.reduce((sum, item) => sum + toUnits(item), 0);
+    const totalSegments = ownItems.length; // segment per hari dijumlah selama sebulan
+    const attendanceScore =
+      (workingDays > 0 ? (daysPresent / workingDays) * 100 : 0) + OVERTIME_ATTENDANCE_BONUS * overtimeDays;
+    const volumePoints = hasRoleData ? totalUnits * WEIGHT_VOLUME : 0;
+    const attendancePoints = attendanceScore * WEIGHT_ATTENDANCE;
 
     return {
-      date,
-      overtime,
-      segments,
-      works,
-      speed_points: roundTwoDecimals(dailySpeedPoints),
-      volume_points: roundTwoDecimals(dailyVolumePoints),
-      attendance_points: roundTwoDecimals(dailyAttendancePoints),
-      total_points: dailyTotalPoints == null ? null : roundTwoDecimals(dailyTotalPoints),
+      noBatch,
+      periodMonth: monthKey,
+      hasRoleData,
+      workingDays,
+      daysPresent,
+      overtimeDays,
+      attendanceScore,
+      totalUnits,
+      totalSegments,
+      volumePoints,
+      attendancePoints,
+      monthlyTotalPoints: volumePoints + attendancePoints,
+      unitsPerDay: hasRoleData && workingDays > 0 ? roundUpWhole(totalUnits / workingDays) : null,
+      segmentsPerDay: hasRoleData && workingDays > 0 ? roundUpWhole(totalSegments / workingDays) : null,
+      dailies,
     };
   });
 
-  const crossRoleDailies = crossRoleDates.map((date) => {
-    const attendancePoints = pointsAvailable ? pointUnit : 0;
-    const dailyTotalPoints = pointsAvailable ? WEIGHT_ATTENDANCE * pointUnit : null;
-    if (pointsAvailable) totalWeightedDailyPoints += dailyTotalPoints;
-    totalAttendancePoints += attendancePoints;
-    return {
-      date,
-      overtime: false,
-      cross_role: true,
-      segments: [],
-      works: [],
-      speed_points: 0,
-      volume_points: 0,
-      attendance_points: roundTwoDecimals(attendancePoints),
-      total_points: dailyTotalPoints == null ? null : roundTwoDecimals(dailyTotalPoints),
-    };
-  });
-  const dailies = [...ownDailies, ...crossRoleDailies].sort((a, b) => a.date.localeCompare(b.date));
+  // standar bulan ini = rata-rata orang yang punya daily di peran ini
+  const sample = people.filter((person) => person.hasRoleData && person.unitsPerDay != null);
+  const average = (values) => (values.length ? values.reduce((a, b) => a + b, 0) / values.length : null);
+  // rata-rata dihitung dari angka asli (belum dibulatkan), hasil standar dibulatkan ke atas
+  const rawUnitsPerDay = (person) => (person.workingDays > 0 ? person.totalUnits / person.workingDays : 0);
+  const rawSegmentsPerDay = (person) => (person.workingDays > 0 ? person.totalSegments / person.workingDays : 0);
+  const standardUnitsPerDay = roundUpWhole(average(sample.map(rawUnitsPerDay)));
+  const standardSegmentsPerDay = roundUpWhole(average(sample.map(rawSegmentsPerDay)));
 
-  // bonus lembur: ditambahkan di akhir, tanpa batas, tidak menambah poin standar
-  const overtimeBonusPoints = pointsAvailable
-    ? overtimeDaysWorked * OVERTIME_BONUS_RATIO * pointUnit
-    : 0;
-  const monthlyTotalPoints = pointsAvailable ? totalWeightedDailyPoints + overtimeBonusPoints : null;
-  const monthlyStandardPoints = pointsAvailable
-    ? pointUnit * (ownPresentWorkingDays + chargedAbsentDays) +
-      WEIGHT_ATTENDANCE * pointUnit * crossRoleWorkingDays
-    : null;
-  const performancePercentage =
-    pointsAvailable && monthlyStandardPoints > 0
-      ? (monthlyTotalPoints / monthlyStandardPoints) * 100
-      : null;
-
-  // total bulanan dan persentase hanya tampil kalau standar nyata ada dan bukan bulan "absensi saja"
-  const hidePercentage = attendanceOnly || !hasRealStandard;
-
-  return {
-    periodMonth: monthKey,
-    standardAvailable: hasRealStandard,
-    standardDaysPerLength: standardDaysPerLength ?? null,
-    standardLengthPerDay: standardLengthPerDay ?? null,
-    standardSampleSegments: standards.sampleSegments,
-    standardSamplePersonDays: standards.samplePersonDays,
-    standardIsProvisional: standards.isProvisional,
-    totalSpeedPoints: roundTwoDecimals(totalSpeedPoints),
-    totalVolumePoints: roundTwoDecimals(totalVolumePoints),
-    totalAttendancePoints: roundTwoDecimals(totalAttendancePoints),
-    overtimeBonusPoints: roundTwoDecimals(overtimeBonusPoints),
-    attendanceOnly,
-    monthlyTotalPoints:
-      hidePercentage || monthlyTotalPoints == null ? null : roundTwoDecimals(monthlyTotalPoints),
-    monthlyStandardPoints:
-      hidePercentage || monthlyStandardPoints == null ? null : roundTwoDecimals(monthlyStandardPoints),
-    performancePercentage:
-      hidePercentage || performancePercentage == null ? null : roundTwoDecimals(performancePercentage),
-    segmentsFinished: segmentsOfMonth.length,
-    daysPresent,
-    crossRoleDays: crossRoleWorkingDays,
-    workingDays,
-    overtimeDaysWorked,
-    dailies,
-  };
+  return people.map((person) => ({
+    ...person,
+    standardUnitsPerDay,
+    standardSegmentsPerDay,
+    standardSamplePeople: sample.length,
+    belowStandard:
+      person.hasRoleData && person.unitsPerDay != null && standardUnitsPerDay != null
+        ? person.unitsPerDay < standardUnitsPerDay - 1e-9
+        : null,
+  }));
 }
 
 // baris yang disimpan ke tabel riwayat (nama tabel dipilih oleh pemanggil)
-export const buildPerformanceRecord = (noBatch, triggerDate, result) => ({
-  no_batch: noBatch,
+export const buildPerformanceRecord = (triggerDate, result) => ({
+  no_batch: result.noBatch,
   period_month: result.periodMonth,
   trigger_report_date: triggerDate,
-  total_speed_points: result.totalSpeedPoints,
-  total_volume_points: result.totalVolumePoints,
-  total_attendance_points: result.totalAttendancePoints,
-  overtime_bonus_points: result.overtimeBonusPoints,
-  monthly_total_points: result.monthlyTotalPoints,
-  monthly_standard_points: result.monthlyStandardPoints,
-  performance_percentage: result.performancePercentage,
-  standard_days_per_length:
-    result.standardDaysPerLength == null ? null : Math.round(result.standardDaysPerLength * 1e8) / 1e8,
-  standard_length_per_day:
-    result.standardLengthPerDay == null ? null : Math.round(result.standardLengthPerDay * 1e4) / 1e4,
-  standard_sample_segments: result.standardSampleSegments,
-  standard_sample_person_days: result.standardSamplePersonDays,
-  segments_finished: result.segmentsFinished,
+  attendance_only: !result.hasRoleData,
+  total_work_units: roundTwoDecimals(result.totalUnits),
+  total_segments: result.totalSegments,
+  volume_points: roundTwoDecimals(result.volumePoints),
+  attendance_score: roundTwoDecimals(result.attendanceScore),
+  attendance_points: roundTwoDecimals(result.attendancePoints),
+  monthly_total_points: roundTwoDecimals(result.monthlyTotalPoints),
+  units_per_day: result.unitsPerDay,
+  segments_per_day: result.segmentsPerDay,
+  standard_units_per_day: result.standardUnitsPerDay,
+  standard_segments_per_day: result.standardSegmentsPerDay,
+  standard_sample_people: result.standardSamplePeople,
+  below_standard: result.belowStandard,
   days_present: result.daysPresent,
   working_days: result.workingDays,
-  overtime_days_worked: result.overtimeDaysWorked,
+  overtime_days_worked: result.overtimeDays,
   details: result.dailies,
 });
 
@@ -651,18 +458,20 @@ export const dayNameOf = (iso) =>
     : "-";
 
 // warna chip: sesuai kategori; kosong = abu-abu
-export const performanceToneOf = (percentage) => {
-  if (percentage == null) return { background: "#eef1f5", color: "#5b6573" };
-  if (percentage >= 90) return { background: "#e8f6ee", color: "#14663a" };
-  if (percentage >= 80) return { background: "#e7efff", color: "#1d4fd8" };
-  if (percentage >= 70) return { background: "#fff3dc", color: "#9a5b00" };
-  return { background: "#fdecec", color: "#b42318" };
+// warna status: di bawah standar = merah, selebihnya hijau, kosong = abu-abu
+export const statusToneOf = (belowStandard) => {
+  if (belowStandard == null) return { background: "#eef1f5", color: "#5b6573" };
+  return belowStandard
+    ? { background: "#fdecec", color: "#b42318" }
+    : { background: "#e8f6ee", color: "#14663a" };
 };
 
 export const OFFICE_PERFORMANCE_STYLES = `
   .sp-perf-head { display:flex; justify-content:space-between; gap:16px; flex-wrap:wrap; margin-bottom:16px; }
   .sp-perf-head h3 { margin:0 0 4px; }
   .sp-perf-head p { margin:0; font-size:13px; color:#5b6573; max-width:680px; line-height:1.5; }
+  .sp-perf-recalc { padding:7px 14px; border:1px solid #cfd5de; border-radius:6px; background:#fff; font-size:13px; font-weight:600; cursor:pointer; }
+  .sp-perf-recalc:disabled { opacity:.6; cursor:wait; }
   .sp-perf-tools { display:flex; gap:8px; align-items:flex-start; flex-wrap:wrap; }
   .sp-perf-tools select, .sp-perf-tools input { padding:6px 10px; border:1px solid #cfd5de; border-radius:6px; font-size:13px; }
   .sp-perf-tabs { display:flex; gap:8px; border-bottom:1px solid #e1e5ee; margin-bottom:16px; }
