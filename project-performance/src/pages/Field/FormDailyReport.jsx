@@ -164,9 +164,14 @@ function FieldDailyReport() {
     };
 
     const allSegments = useMemo(() => spkBlocks.flatMap((b) => b.segments), [spkBlocks]);
+    // total joint: semua jenis kecuali Marking Sleeve (tidak memakai joint)
     const totalJoints = useMemo(
-        () => allSegments.reduce((sum, s) => sum + jointsOf(s), 0),
-        [allSegments],
+        () =>
+            spkBlocks
+                .filter((b) => !isMarking(b))
+                .flatMap((b) => b.segments)
+                .reduce((sum, s) => sum + jointsOf(s), 0),
+        [spkBlocks],
     );
     const totalLength = useMemo(
         () => allSegments.reduce((sum, s) => sum + (Number(s.length) || 0), 0),
@@ -412,7 +417,9 @@ function FieldDailyReport() {
                         job: isJobType(b) ? s.job || null : null,
                         start_joint: s.jointStart === '' ? null : Number(s.jointStart),
                         end_joint: s.jointEnd === '' ? null : Number(s.jointEnd),
-                        total_joints: isJobType(b) ? jointsOf(s) : 0,
+                        // Joint dihitung untuk semua jenis (UTM, On Plot, Visual) apa pun statusnya
+                        // (Finish / Continue / Revisi). Hanya Marking Sleeve yang tidak memakai joint.
+                        total_joints: isMarking(b) ? 0 : jointsOf(s),
                         total_length: Number((Number(s.length) || 0).toFixed(2)),
                         status: s.status, // Finish / Continue / Revisi
                     };
@@ -947,32 +954,32 @@ function FieldDailyReport() {
 
                                                         {!marking && (
                                                             <>
-                                                            <label>
-                                                                Joint awal {jobType && <b>*</b>}
-                                                                <input
-                                                                    type="number"
-                                                                    min="0"
-                                                                    value={segment.jointStart}
-                                                                    onChange={(e) =>
-                                                                        updateSegment(i, j, 'jointStart', e.target.value)
-                                                                    }
-                                                                    placeholder="1"
-                                                                    required={jobType}
-                                                                />
-                                                            </label>
-                                                            <label>
-                                                                Joint akhir {jobType && <b>*</b>}
-                                                                <input
-                                                                    type="number"
-                                                                    min="0"
-                                                                    value={segment.jointEnd}
-                                                                    onChange={(e) =>
-                                                                        updateSegment(i, j, 'jointEnd', e.target.value)
-                                                                    }
-                                                                    placeholder="47"
-                                                                    required={jobType}
-                                                                />
-                                                            </label>
+                                                                <label>
+                                                                    Joint awal {jobType && <b>*</b>}
+                                                                    <input
+                                                                        type="number"
+                                                                        min="0"
+                                                                        value={segment.jointStart}
+                                                                        onChange={(e) =>
+                                                                            updateSegment(i, j, 'jointStart', e.target.value)
+                                                                        }
+                                                                        placeholder="1"
+                                                                        required={jobType}
+                                                                    />
+                                                                </label>
+                                                                <label>
+                                                                    Joint akhir {jobType && <b>*</b>}
+                                                                    <input
+                                                                        type="number"
+                                                                        min="0"
+                                                                        value={segment.jointEnd}
+                                                                        onChange={(e) =>
+                                                                            updateSegment(i, j, 'jointEnd', e.target.value)
+                                                                        }
+                                                                        placeholder="47"
+                                                                        required={jobType}
+                                                                    />
+                                                                </label>
                                                             </>
                                                         )}
                                                         <label>
