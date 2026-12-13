@@ -8,7 +8,9 @@ export const WEIGHT_FIELD_ATTENDANCE = 0.3;
 export const WEIGHT_FIELD_POINTS = 0.7;
 
 // UTM & On Plot (dihitung per JOB)
-export const MINIMUM_DAILY_JOBS = 30;
+// Minimal job harian SUDAH DIHAPUS. Konstanta ini dibiarkan hanya agar
+// file lain yang masih meng-import-nya tidak error. Tidak dipakai di hitungan.
+export const MINIMUM_DAILY_JOBS = 0;
 export const TARGET_DAILY_JOBS = 90; // maksimal job yang dihitung per hari
 export const POINT_PER_JOB = 1.11;
 
@@ -188,8 +190,7 @@ export const getAsOfDate = (period, today) => {
 
 // Aturan tabungan job harian (dipakai halaman performance dan form daily report).
 // - job > 90  : kelebihannya masuk tabungan (earned), poin dihitung 90 job.
-// - job < 90  : dilengkapi dari tabungan sampai maksimal 90, hanya jika
-//               job + tabungan yang dipakai mencapai minimal 30 job.
+// - job < 90  : dilengkapi dari tabungan sampai maksimal 90 (tanpa minimal job).
 export const applyJobSavings = (jobs, previousBalance) => {
   const total = Number(jobs) || 0;
   const previous = Number(previousBalance) || 0;
@@ -204,10 +205,8 @@ export const applyJobSavings = (jobs, previousBalance) => {
   } else if (total > 0 && total < TARGET_DAILY_JOBS && previous > 0) {
     const topUp = Math.min(TARGET_DAILY_JOBS - total, previous);
 
-    if (total + topUp >= MINIMUM_DAILY_JOBS) {
-      used = topUp;
-      effectiveJobs = total + topUp;
-    }
+    used = topUp;
+    effectiveJobs = total + topUp;
   }
 
   return { effectiveJobs, earned, used };
@@ -319,11 +318,9 @@ export function computeFieldPerformance({
     item.savings_used = used;
     item.savings_balance = balance;
 
-    // Poin job: minimal 30 job, maksimal 90 job per hari.
-    const jobPoints =
-      effectiveJobs >= MINIMUM_DAILY_JOBS
-        ? effectiveJobs * POINT_PER_JOB
-        : 0;
+    // Poin job: TANPA minimal job, maksimal 90 job per hari.
+    // Berapa pun job-nya langsung dikali POINT_PER_JOB (mis. 20 job = 22,2).
+    const jobPoints = effectiveJobs * POINT_PER_JOB;
 
     // Poin visual: per km, tanpa minimal dan tanpa target harian.
     const visualPoints = item.visual_km * VISUAL_POINT_PER_KM;
