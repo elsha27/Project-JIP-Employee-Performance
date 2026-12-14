@@ -56,7 +56,7 @@ const clickableStyle = { position: 'relative', zIndex: 5, pointerEvents: 'auto',
 
 function FieldDailyReport() {
     const [lead, setLead] = useState(null); // kepala tim (PMCoW) yang sedang login
-    const [crewOptions, setCrewOptions] = useState([]); // karyawan dengan employee_position 'CREW'
+    const [crewOptions, setCrewOptions] = useState([]); // CREW dan PMCOW (asisten)
     const [spkList, setSpkList] = useState([]);
     const [segmentList, setSegmentList] = useState([]);
 
@@ -95,11 +95,11 @@ function FieldDailyReport() {
                 else if (me) setLead(me);
             }
 
-            // 2. Daftar crew
+            // 2. Daftar crew + PMCoW lain yang bisa ikut sebagai asisten
             const { data: crewData, error: crewError } = await supabase
                 .from('employees')
                 .select('no_batch, employee_name, employee_position')
-                .eq('employee_position', 'CREW')
+                .in('employee_position', ['CREW', 'PMCOW'])
                 .not('employee_name', 'is', null)
                 .order('employee_name');
 
@@ -164,14 +164,9 @@ function FieldDailyReport() {
     };
 
     const allSegments = useMemo(() => spkBlocks.flatMap((b) => b.segments), [spkBlocks]);
-    // total joint: semua jenis kecuali Marking Sleeve (tidak memakai joint)
     const totalJoints = useMemo(
-        () =>
-            spkBlocks
-                .filter((b) => !isMarking(b))
-                .flatMap((b) => b.segments)
-                .reduce((sum, s) => sum + jointsOf(s), 0),
-        [spkBlocks],
+        () => allSegments.reduce((sum, s) => sum + jointsOf(s), 0),
+        [allSegments],
     );
     const totalLength = useMemo(
         () => allSegments.reduce((sum, s) => sum + (Number(s.length) || 0), 0),
@@ -218,6 +213,11 @@ function FieldDailyReport() {
     }, [savings.jobsOnDate, savings.balanceBefore, totalJobs]);
 
     const weekend = isWeekend(form.reportDate);
+
+    // kepala tim tidak boleh memilih dirinya sendiri sebagai crew
+    const assistantOptions = crewOptions.filter(
+        (e) => e.no_batch !== String(lead?.no_batch ?? '').trim(),
+    );
 
     const update = (key, value) => setForm((old) => ({ ...old, [key]: value }));
 
@@ -417,9 +417,7 @@ function FieldDailyReport() {
                         job: isJobType(b) ? s.job || null : null,
                         start_joint: s.jointStart === '' ? null : Number(s.jointStart),
                         end_joint: s.jointEnd === '' ? null : Number(s.jointEnd),
-                        // Joint dihitung untuk semua jenis (UTM, On Plot, Visual) apa pun statusnya
-                        // (Finish / Continue / Revisi). Hanya Marking Sleeve yang tidak memakai joint.
-                        total_joints: isMarking(b) ? 0 : jointsOf(s),
+                        total_joints: isJobType(b) ? jointsOf(s) : 0,
                         total_length: Number((Number(s.length) || 0).toFixed(2)),
                         status: s.status, // Finish / Continue / Revisi
                     };
@@ -598,7 +596,7 @@ function FieldDailyReport() {
                                         required
                                     >
                                         <option value="">Pilih jumlah crew</option>
-                                        {Array.from({ length: crewOptions.length }, (_, i) => i + 1).map((n) => (
+                                        {Array.from({ length: assistantOptions.length }, (_, i) => i + 1).map((n) => (
                                             <option key={n} value={n}>
                                                 {n} orang
                                             </option>
@@ -621,13 +619,14 @@ function FieldDailyReport() {
                                             required
                                         >
                                             <option value="">Pilih pekerja</option>
-                                            {crewOptions.map((emp) => (
+                                            {assistantOptions.map((emp) => (
                                                 <option
                                                     key={emp.no_batch}
                                                     value={emp.no_batch}
                                                     disabled={form.crew.includes(emp.no_batch) && member !== emp.no_batch}
                                                 >
                                                     {emp.employee_name}
+                                                    {emp.employee_position === 'PMCOW' ? ' (PMCoW, asisten)' : ''}
                                                 </option>
                                             ))}
                                         </select>
@@ -635,7 +634,7 @@ function FieldDailyReport() {
                                 ))}
                             </div>
                             <p className="field-hint">
-                                Crew dipilih dari karyawan dengan posisi CREW di tabel employees. Nama crew yang dipilih
+                                Crew dipilih dari karyawan dengan posisi CREW atau PMCOW di tabel employees. Nama crew yang dipilih
                                 akan disimpan bersama daily report.
                             </p>
                         </section>
@@ -672,8 +671,7 @@ function FieldDailyReport() {
                                 </div>
                                 <small style={{ display: 'block', marginTop: 4 }}>
                                     Kolom ini terisi jika total job UTM / On Plot dalam sehari lebih dari 90 (kelebihannya
-                                    disimpan). Saat job harian kurang dari 90, tabungan otomatis dipakai sampai 90 job
-                                    (hanya jika totalnya mencapai minimal 30 job). Saldo di atas adalah sisa tabungan
+                                    disimpan). Saat job harian kurang dari 90, tabungan otomatis dipakai sampai 90 job. Saldo di atas adalah sisa tabungan
                                     sebelum tanggal laporan ini.
                                 </small>
                                 {savings.error && (
@@ -762,7 +760,7 @@ function FieldDailyReport() {
                                                 </select>
                                                 {jobType && (
                                                     <small>
-                                                        Dihitung per JOB: minimal 30 job untuk dapat poin, maksimal 90
+                                                        Dihitung per JOB: tanpa minimal, maksimal 90
                                                         job per hari. Kelebihan di atas 90 masuk tabungan.
                                                     </small>
                                                 )}
@@ -954,32 +952,32 @@ function FieldDailyReport() {
 
                                                         {!marking && (
                                                             <>
-                                                                <label>
-                                                                    Joint awal {jobType && <b>*</b>}
-                                                                    <input
-                                                                        type="number"
-                                                                        min="0"
-                                                                        value={segment.jointStart}
-                                                                        onChange={(e) =>
-                                                                            updateSegment(i, j, 'jointStart', e.target.value)
-                                                                        }
-                                                                        placeholder="1"
-                                                                        required={jobType}
-                                                                    />
-                                                                </label>
-                                                                <label>
-                                                                    Joint akhir {jobType && <b>*</b>}
-                                                                    <input
-                                                                        type="number"
-                                                                        min="0"
-                                                                        value={segment.jointEnd}
-                                                                        onChange={(e) =>
-                                                                            updateSegment(i, j, 'jointEnd', e.target.value)
-                                                                        }
-                                                                        placeholder="47"
-                                                                        required={jobType}
-                                                                    />
-                                                                </label>
+                                                            <label>
+                                                                Joint awal {jobType && <b>*</b>}
+                                                                <input
+                                                                    type="number"
+                                                                    min="0"
+                                                                    value={segment.jointStart}
+                                                                    onChange={(e) =>
+                                                                        updateSegment(i, j, 'jointStart', e.target.value)
+                                                                    }
+                                                                    placeholder="1"
+                                                                    required={jobType}
+                                                                />
+                                                            </label>
+                                                            <label>
+                                                                Joint akhir {jobType && <b>*</b>}
+                                                                <input
+                                                                    type="number"
+                                                                    min="0"
+                                                                    value={segment.jointEnd}
+                                                                    onChange={(e) =>
+                                                                        updateSegment(i, j, 'jointEnd', e.target.value)
+                                                                    }
+                                                                    placeholder="47"
+                                                                    required={jobType}
+                                                                />
+                                                            </label>
                                                             </>
                                                         )}
                                                         <label>
