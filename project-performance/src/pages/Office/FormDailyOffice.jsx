@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import Header from "../../components/header";
 import Footer from "../../components/footer";
@@ -6,6 +6,7 @@ import { supabase } from "../../lib/supabase";
 import { calculateAndSaveAdminPerformance } from "../../lib/adminPerformanceCalculation";
 import { calculateAndSaveDrafterPerformance } from "../../lib/drafterPerformanceCalculation";
 import "../../../public/assets/css/main.css";
+
 
 const STATUS_LIST = ["Finish", "Continue"];
 
@@ -56,6 +57,139 @@ const countJoints = (ranges) => {
   return total;
 };
 
+/* Dropdown yang bisa diketik untuk mencari (pengganti <select> untuk daftar panjang) */
+function SearchableSelect({
+  value,
+  onChange,
+  options, // [{ value, label }]
+  placeholder = "Pilih...",
+  disabled = false,
+  clearLabel = "— Kosongkan —", // isi null kalau tidak boleh dikosongkan
+}) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const wrapperRef = useRef(null);
+
+  const selected = options.find((o) => String(o.value) === String(value));
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return q
+      ? options.filter((o) => String(o.label).toLowerCase().includes(q))
+      : options;
+  }, [options, query]);
+
+  useEffect(() => {
+    const handleOutside = (event) => {
+      if (wrapperRef.current && !wrapperRef.current.contains(event.target)) {
+        setOpen(false);
+        setQuery("");
+      }
+    };
+    document.addEventListener("mousedown", handleOutside);
+    return () => document.removeEventListener("mousedown", handleOutside);
+  }, []);
+
+  const choose = (nextValue) => {
+    onChange(nextValue);
+    setOpen(false);
+    setQuery("");
+  };
+
+  return (
+    <div ref={wrapperRef} style={{ position: "relative" }}>
+      <input
+        type="text"
+        autoComplete="off"
+        disabled={disabled}
+        value={open ? query : selected ? selected.label : ""}
+        placeholder={open && selected ? selected.label : placeholder}
+        onFocus={() => setOpen(true)}
+        onChange={(e) => {
+          setQuery(e.target.value);
+          setOpen(true);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            e.preventDefault(); // jangan submit form
+            if (filtered.length > 0) choose(filtered[0].value);
+          } else if (e.key === "Escape") {
+            setOpen(false);
+            setQuery("");
+          }
+        }}
+      />
+
+      {open && !disabled && (
+        <ul
+          onMouseDown={(e) => e.preventDefault()} // input tidak kehilangan fokus saat klik daftar
+          style={{
+            position: "absolute",
+            zIndex: 20,
+            left: 0,
+            right: 0,
+            margin: "4px 0 0",
+            padding: 4,
+            listStyle: "none",
+            maxHeight: 240,
+            overflowY: "auto",
+            background: "#fff",
+            border: "1px solid #cfd5de",
+            borderRadius: 8,
+            boxShadow: "0 6px 18px rgba(15, 23, 42, 0.12)",
+          }}
+        >
+          {clearLabel && value !== "" && value != null && (
+            <li
+              onClick={() => choose("")}
+              style={{
+                padding: "8px 10px",
+                cursor: "pointer",
+                color: "#64748b",
+                fontSize: 13,
+              }}
+            >
+              {clearLabel}
+            </li>
+          )}
+          {filtered.length === 0 ? (
+            <li style={{ padding: "8px 10px", color: "#8a94a3", fontSize: 13 }}>
+              Tidak ditemukan
+            </li>
+          ) : (
+            filtered.map((o) => {
+              const isSelected = String(o.value) === String(value);
+              return (
+                <li
+                  key={o.value}
+                  onClick={() => choose(o.value)}
+                  style={{
+                    padding: "8px 10px",
+                    cursor: "pointer",
+                    borderRadius: 6,
+                    fontSize: 14,
+                    background: isSelected ? "#eef4ff" : "transparent",
+                  }}
+                  onMouseEnter={(e) =>
+                    (e.currentTarget.style.background = "#f3f6fb")
+                  }
+                  onMouseLeave={(e) =>
+                    (e.currentTarget.style.background = isSelected
+                      ? "#eef4ff"
+                      : "transparent")
+                  }
+                >
+                  {o.label}
+                </li>
+              );
+            })
+          )}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 function FormDailyOffice() {
   const [header, setHeader] = useState({
     nama: "", // diisi otomatis dari data karyawan yang login
@@ -104,23 +238,38 @@ function FormDailyOffice() {
         setSegmentList(segmentData ?? []);
       }
 
-      // Mengambil joint & status yang sudah diinput lapangan (batas untuk admin)
+      /// Mengambil joint & status yang sudah diinput lapangan (batas untuk admin)
       const { data: fieldData, error: fieldError } = await supabase
         .from("field_daily_reports")
-        .select("spk_no, work_order, total_joints, status");
+        .select("spk_no, work_order, end_joint, status");
 
       if (fieldError) {
         console.error("Gagal mengambil data lapangan:", fieldError.message);
       } else {
-        const map = {};
+        const finishEnd = {}; // nomor joint terakhir pada laporan berstatus Finish
+        const anyEnd = {}; // nomor joint tertinggi dari semua laporan (cadangan)
         const finished = {};
+        const known = {}; // segment yang sudah pernah diinput lapangan
         (fieldData ?? []).forEach((r) => {
           if (!r.spk_no || !r.work_order) return;
           const k = fieldKey(r.spk_no, r.work_order);
-          map[k] = (map[k] ?? 0) + (Number(r.total_joints) || 0);
-          if (String(r.status ?? "").trim().toLowerCase() === "finish") {
+          const end = Number(r.end_joint) || 0;
+          known[k] = true;
+          anyEnd[k] = Math.max(anyEnd[k] ?? 0, end);
+          if (
+            String(r.status ?? "")
+              .trim()
+              .toLowerCase() === "finish"
+          ) {
             finished[k] = true;
+            finishEnd[k] = Math.max(finishEnd[k] ?? 0, end);
           }
+        });
+        const map = {};
+        Object.keys(known).forEach((k) => {
+          // sudah Finish: batas = joint terakhir saat Finish. Belum Finish: sementara
+          // memakai joint tertinggi yang sudah diinput lapangan.
+          map[k] = finishEnd[k] ?? anyEnd[k];
         });
         setFieldJoints(map);
         setFieldFinished(finished);
@@ -134,7 +283,9 @@ function FormDailyOffice() {
       if (user) {
         const { data: emp, error: empError } = await supabase
           .from("employees")
-          .select("no_batch, employee_name, employee_position, is_drafter, is_admin")
+          .select(
+            "no_batch, employee_name, employee_position, is_drafter, is_admin",
+          )
           .eq("user_id", user.id)
           .maybeSingle();
 
@@ -144,10 +295,13 @@ function FormDailyOffice() {
           setEmployeeNoBatch(emp.no_batch);
 
           // peran: posisi utama + peran tambahan (admin yang juga drafter, atau sebaliknya)
-          const pos = String(emp.employee_position ?? "").trim().toUpperCase();
+          const pos = String(emp.employee_position ?? "")
+            .trim()
+            .toUpperCase();
           const roles = [];
           if (pos === "ADMIN" || emp.is_admin === true) roles.push("ADMIN");
-          if (pos === "DRAFTER" || emp.is_drafter === true) roles.push("DRAFTER");
+          if (pos === "DRAFTER" || emp.is_drafter === true)
+            roles.push("DRAFTER");
           const finalRoles = roles.length ? roles : ["ADMIN"];
           setMyRoles(finalRoles);
           // posisi utama jadi pilihan awal
@@ -232,7 +386,8 @@ function FormDailyOffice() {
   // Admin hanya boleh memilih status Finish kalau lapangan sudah Finish di segment itu.
   // Peran DRAFTER tidak dibatasi di sini.
   const canFinish = (spkId, segmentId) =>
-    reportRole !== "ADMIN" || fieldFinished[fieldKey(spkId, segmentId)] === true;
+    reportRole !== "ADMIN" ||
+    fieldFinished[fieldKey(spkId, segmentId)] === true;
 
   /* ---------- SPK & segment ---------- */
   const updateSpk = (i, spkId) =>
@@ -289,7 +444,9 @@ function FormDailyOffice() {
         jointSampai: max ? String(max) : "",
         // kalau segment baru belum Finish di lapangan, status Finish dikosongkan
         status:
-          currentStatus === "Finish" && !canFinish(spkId, value) ? "" : currentStatus,
+          currentStatus === "Finish" && !canFinish(spkId, value)
+            ? ""
+            : currentStatus,
       });
       return;
     }
@@ -440,14 +597,26 @@ function FormDailyOffice() {
         // peran yang dipilih dinilai penuh; peran lain milik orang yang sama
         // (karyawan berperan ganda) ikut dihitung ulang supaya mendapat kehadiran
         if (reportRole === "DRAFTER") {
-          await calculateAndSaveDrafterPerformance(employeeNoBatch, header.tanggal);
+          await calculateAndSaveDrafterPerformance(
+            employeeNoBatch,
+            header.tanggal,
+          );
           if (myRoles.includes("ADMIN")) {
-            await calculateAndSaveAdminPerformance(employeeNoBatch, header.tanggal);
+            await calculateAndSaveAdminPerformance(
+              employeeNoBatch,
+              header.tanggal,
+            );
           }
         } else {
-          await calculateAndSaveAdminPerformance(employeeNoBatch, header.tanggal);
+          await calculateAndSaveAdminPerformance(
+            employeeNoBatch,
+            header.tanggal,
+          );
           if (myRoles.includes("DRAFTER")) {
-            await calculateAndSaveDrafterPerformance(employeeNoBatch, header.tanggal);
+            await calculateAndSaveDrafterPerformance(
+              employeeNoBatch,
+              header.tanggal,
+            );
           }
         }
       } catch (perfErr) {
@@ -636,23 +805,26 @@ function FormDailyOffice() {
 
                     <label className="df-field">
                       <span>Nomor SPK</span>
-                      <select
+                      <SearchableSelect
                         value={block.spkId}
-                        onChange={(e) => updateSpk(i, e.target.value)}
-                      >
-                        <option value="">Pilih SPK</option>
-                        {spkList.map((spk) => (
-                          <option key={spk.spk_number} value={spk.spk_number}>
-                            {spk.spk_number}
-                          </option>
-                        ))}
-                      </select>
+                        onChange={(v) => updateSpk(i, String(v))}
+                        options={spkList.map((spk) => ({
+                          value: spk.spk_number,
+                          label: String(spk.spk_number),
+                        }))}
+                        placeholder="Pilih / ketik nomor SPK"
+                        clearLabel="— Tidak mengerjakan SPK —"
+                      />
                       {!spkChosen && (
                         <small
-                          style={{ display: "block", marginTop: 4, opacity: 0.75 }}
+                          style={{
+                            display: "block",
+                            marginTop: 4,
+                            opacity: 0.75,
+                          }}
                         >
-                          Kosongkan jika hari ini tidak mengerjakan SPK, lalu isi
-                          Kegiatan lain di bawah.
+                          Kosongkan jika hari ini tidak mengerjakan SPK, lalu
+                          isi Kegiatan lain di bawah.
                         </small>
                       )}
                     </label>
@@ -703,23 +875,24 @@ function FormDailyOffice() {
                                 Kode segment / line number{" "}
                                 {spkChosen && <span className="df-req">*</span>}
                               </span>
-                              <select
-                                name="segmentId"
+                              <SearchableSelect
                                 value={seg.segmentId}
-                                onChange={(e) => updateSegment(i, j, e)}
-                                required={spkChosen}
                                 disabled={!spkChosen}
-                              >
-                                <option value="">Pilih Segment</option>
-                                {segmentOptions.map((segment) => (
-                                  <option
-                                    key={segment.work_order}
-                                    value={segment.work_order}
-                                  >
-                                    {segment.no_segment}. {segment.segment_desc}
-                                  </option>
-                                ))}
-                              </select>
+                                clearLabel={null}
+                                placeholder="Pilih / ketik segment"
+                                onChange={(v) =>
+                                  updateSegment(i, j, {
+                                    target: {
+                                      name: "segmentId",
+                                      value: String(v),
+                                    },
+                                  })
+                                }
+                                options={segmentOptions.map((segment) => ({
+                                  value: segment.work_order,
+                                  label: `${segment.no_segment}. ${segment.segment_desc}`,
+                                }))}
+                              />
                               {seg.segmentId && (
                                 <small
                                   style={{
@@ -841,7 +1014,13 @@ function FormDailyOffice() {
                             {/* Kendala dari lapangan */}
                             <div className="df-field df-full">
                               <span>Terkendala dari lapangan?</span>
-                              <div style={{ display: "flex", gap: 20, marginTop: 6 }}>
+                              <div
+                                style={{
+                                  display: "flex",
+                                  gap: 20,
+                                  marginTop: 6,
+                                }}
+                              >
                                 {[
                                   ["tidak", "Tidak"],
                                   ["ya", "Ya"],
@@ -852,7 +1031,9 @@ function FormDailyOffice() {
                                       display: "inline-flex",
                                       alignItems: "center",
                                       gap: 6,
-                                      cursor: spkChosen ? "pointer" : "not-allowed",
+                                      cursor: spkChosen
+                                        ? "pointer"
+                                        : "not-allowed",
                                     }}
                                   >
                                     <input
@@ -863,7 +1044,8 @@ function FormDailyOffice() {
                                       onChange={() =>
                                         patchSegment(i, j, {
                                           kendala: val,
-                                          kendalaKet: val === "ya" ? seg.kendalaKet : "",
+                                          kendalaKet:
+                                            val === "ya" ? seg.kendalaKet : "",
                                         })
                                       }
                                       disabled={!spkChosen}
@@ -922,7 +1104,9 @@ function FormDailyOffice() {
                 <label className="df-field df-full">
                   <span>
                     Keterangan kegiatan{" "}
-                    {activeBlocks.length === 0 && <span className="df-req">*</span>}
+                    {activeBlocks.length === 0 && (
+                      <span className="df-req">*</span>
+                    )}
                   </span>
                   <input
                     type="text"
@@ -959,7 +1143,9 @@ function FormDailyOffice() {
             </section>
 
             {error && <div className="df-alert df-alert-error">{error}</div>}
-            {perfWarning && <div className="df-alert df-alert-error">{perfWarning}</div>}
+            {perfWarning && (
+              <div className="df-alert df-alert-error">{perfWarning}</div>
+            )}
             {sent && (
               <div className="df-alert df-alert-ok">
                 Daily berhasil dikirim. Terima kasih!

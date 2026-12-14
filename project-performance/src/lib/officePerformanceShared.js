@@ -122,7 +122,7 @@ export async function fetchFieldRowsBySpk(spkNumbers) {
     const chunkRows = await fetchAllPages(() =>
       supabase
         .from("field_daily_reports")
-        .select("id, report_date, spk_no, work_order, status, total_joints, total_length")
+        .select("id, report_date, spk_no, work_order, work_type, status, total_joints, total_length, end_joint")
         .in("spk_no", chunk)
         .order("report_date", { ascending: true })
         .order("id", { ascending: true }),
@@ -134,26 +134,46 @@ export async function fetchFieldRowsBySpk(spkNumbers) {
 
 /* ---------- length dan tanggal Finish lapangan per segment ---------- */
 
-// per (SPK + work order): total joint dan total length dari input lapangan
-// (dijumlah dari semua laporan, sama seperti batas joint di form daily), serta
-// tanggal Finish lapangan TERAKHIR
+// per (SPK + work order) dari input lapangan:
+// - totalJoints = NOMOR JOINT TERAKHIR (end_joint) pada laporan yang berstatus Finish;
+//   kalau belum ada yang Finish, end_joint tertinggi sejauh ini; kalau end_joint tidak terisi,
+//   jumlah total_joints (cadangan). Segment yang dikerjakan beberapa hari (Continue lalu Finish)
+//   tidak dijumlah dobel.
+// - totalLength = jumlah total_length per jenis kerja (UTM / Visual), diambil yang terbesar
+//   supaya laporan UTM dan Visual untuk segment yang sama tidak dihitung dua kali.
+// - fieldFinishDate = tanggal Finish lapangan TERAKHIR
 export const buildFieldSegmentInfo = (fieldRows) => {
   const infoBySegment = {};
   fieldRows.forEach((row) => {
     if (row.spk_no == null || row.work_order == null) return;
     const segmentKey = makeSegmentKey(row.spk_no, row.work_order);
     if (!infoBySegment[segmentKey]) {
-      infoBySegment[segmentKey] = { fieldFinishDate: null, totalJoints: 0, totalLength: 0, lengthPerJoint: 0 };
+      infoBySegment[segmentKey] = {
+        fieldFinishDate: null,
+        totalJoints: 0,
+        totalLength: 0,
+        lengthPerJoint: 0,
+        finishEndJoint: 0,
+        anyEndJoint: 0,
+        summedJoints: 0,
+        lengthByWorkType: {},
+      };
     }
     const entry = infoBySegment[segmentKey];
-    entry.totalJoints += Number(row.total_joints) || 0;
-    entry.totalLength += Number(row.total_length) || 0;
+    const endJoint = Number(row.end_joint) || 0;
+    entry.anyEndJoint = Math.max(entry.anyEndJoint, endJoint);
+    entry.summedJoints += Number(row.total_joints) || 0;
+    const workType = String(row.work_type ?? "");
+    entry.lengthByWorkType[workType] = (entry.lengthByWorkType[workType] ?? 0) + (Number(row.total_length) || 0);
     if (String(row.status ?? "").trim().toLowerCase() === "finish") {
+      entry.finishEndJoint = Math.max(entry.finishEndJoint, endJoint);
       const date = sliceDay(row.report_date);
       if (!entry.fieldFinishDate || date > entry.fieldFinishDate) entry.fieldFinishDate = date;
     }
   });
   Object.values(infoBySegment).forEach((entry) => {
+    entry.totalJoints = entry.finishEndJoint || entry.anyEndJoint || entry.summedJoints;
+    entry.totalLength = Math.max(0, ...Object.values(entry.lengthByWorkType));
     entry.lengthPerJoint = entry.totalJoints > 0 ? entry.totalLength / entry.totalJoints : 0;
   });
   return infoBySegment;
