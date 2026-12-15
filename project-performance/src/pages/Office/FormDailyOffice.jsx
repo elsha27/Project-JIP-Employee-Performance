@@ -36,6 +36,22 @@ const PROGRESS_KUMULATIF = true;
 // kunci pencocokan admin <-> lapangan: SPK + work order
 const fieldKey = (spk, wo) => `${spk}|${wo}`;
 
+// Ambil SEMUA baris dari Supabase. Secara bawaan Supabase hanya mengembalikan
+// maksimal 1000 baris per request, jadi data dibaca per halaman.
+// buildQuery harus mengembalikan query BARU setiap dipanggil dan memakai .order()
+// pada kolom yang tetap supaya halaman tidak saling tumpang tindih.
+const fetchAll = async (buildQuery) => {
+  const pageSize = 1000;
+  const all = [];
+  for (let from = 0; ; from += pageSize) {
+    const { data, error } = await buildQuery().range(from, from + pageSize - 1);
+    if (error) return { data: null, error };
+    all.push(...(data ?? []));
+    if (!data || data.length < pageSize) break;
+  }
+  return { data: all, error: null };
+};
+
 // jumlah joint UNIK dari beberapa rentang [awal, akhir] (rentang yang tumpang tindih tidak dihitung dua kali)
 const countJoints = (ranges) => {
   const valid = ranges
@@ -215,11 +231,10 @@ function FormDailyOffice() {
 
   useEffect(() => {
     const fetchData = async () => {
-      // Mengambil data SPK
-      const { data: spkData, error: spkError } = await supabase
-        .from("spk")
-        .select("spk_number")
-        .order("spk_number");
+      // Mengambil data SPK (semua halaman, bukan hanya 1000 baris pertama)
+      const { data: spkData, error: spkError } = await fetchAll(() =>
+        supabase.from("spk").select("spk_number").order("spk_number"),
+      );
 
       if (spkError) {
         console.error("Gagal mengambil SPK:", spkError.message);
@@ -227,10 +242,13 @@ function FormDailyOffice() {
         setSpkList(spkData ?? []);
       }
 
-      // Mengambil data segmen
-      const { data: segmentData, error: segmentError } = await supabase
-        .from("segments")
-        .select("work_order, spk_number, no_segment, segment_desc");
+      // Mengambil data segmen (semua halaman)
+      const { data: segmentData, error: segmentError } = await fetchAll(() =>
+        supabase
+          .from("segments")
+          .select("work_order, spk_number, no_segment, segment_desc")
+          .order("work_order"),
+      );
 
       if (segmentError) {
         console.error("Gagal mengambil segmen:", segmentError.message);
@@ -238,10 +256,13 @@ function FormDailyOffice() {
         setSegmentList(segmentData ?? []);
       }
 
-      /// Mengambil joint & status yang sudah diinput lapangan (batas untuk admin)
-      const { data: fieldData, error: fieldError } = await supabase
-        .from("field_daily_reports")
-        .select("spk_no, work_order, end_joint, status");
+      // Mengambil joint & status yang sudah diinput lapangan (batas untuk admin)
+      const { data: fieldData, error: fieldError } = await fetchAll(() =>
+        supabase
+          .from("field_daily_reports")
+          .select("spk_no, work_order, end_joint, status")
+          .order("id"),
+      );
 
       if (fieldError) {
         console.error("Gagal mengambil data lapangan:", fieldError.message);
@@ -313,11 +334,17 @@ function FormDailyOffice() {
           }));
 
           // rentang joint yang sudah pernah diinput (dasar progress kumulatif)
-          const { data: mine, error: mineError } = await supabase
-            .from("daily_report_office")
-            .select("spk_number, work_order, start_joint, end_joint")
-            .eq("no_batch", emp.no_batch)
-            .not("work_order", "is", null);
+          const { data: mine, error: mineError } = await fetchAll(() =>
+            supabase
+              .from("daily_report_office")
+              .select("spk_number, work_order, start_joint, end_joint")
+              .eq("no_batch", emp.no_batch)
+              .not("work_order", "is", null)
+              .order("report_date")
+              .order("spk_number")
+              .order("work_order")
+              .order("start_joint"),
+          );
 
           if (mineError) {
             console.error("Gagal mengambil riwayat joint:", mineError.message);
