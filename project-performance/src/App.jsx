@@ -9,6 +9,7 @@ import Login from "./pages/Login";
 import DashboardSPV from "./pages/SPV/dashboard_spv";
 import PositionRoute from "./components/PositionRoute";
 import DaftarDaily from "./pages/DaftarDaily";
+import FieldDailyReportImport from "./pages/Field/FieldDailyReportImport";
 
 function App() {
   return (
@@ -54,7 +55,10 @@ function App() {
             </PositionRoute>
           }
         />
-
+        <Route
+          path="/importDailyReport"
+          element={<FieldDailyReportImport />}
+        />
         {/* URL yang tidak dikenal → kembali ke landing page */}
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>

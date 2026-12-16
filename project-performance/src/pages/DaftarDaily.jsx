@@ -1,8 +1,10 @@
-import { useState, useEffect, useMemo } from "react";
+
+import { useState, useEffect, useMemo, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import Header from "../components/header";
 import Footer from "../components/footer";
 import { supabase } from "../lib/supabase";
+import FieldDailyReportImport from "./Field/FieldDailyReportImport";
 import "../../public/assets/css/main.css";
 
 const FORM_BY_POSITION = {
@@ -64,12 +66,10 @@ const matches = (column, row, filter) => {
 
   const value = column.get ? column.get(row) : row[column.key];
 
-  // Filter tanggal tunggal
   if (column.single) {
     return String(value ?? "") === String(filter);
   }
 
-  // Filter rentang angka, tanggal, dan waktu
   if (typeof filter === "object") {
     const currentValue =
       column.type === "number" ? Number(value) : String(value ?? "");
@@ -97,7 +97,6 @@ const matches = (column, row, filter) => {
     return true;
   }
 
-  // Filter teks dan dropdown
   return String(value ?? "")
     .toLowerCase()
     .includes(String(filter).toLowerCase());
@@ -358,7 +357,6 @@ function DataTable({ columns, rows, emptyText }) {
   });
   const [page, setPage] = useState(1);
 
-  // Pilihan dropdown filter
   const selectOptions = useMemo(() => {
     const out = {};
 
@@ -375,7 +373,6 @@ function DataTable({ columns, rows, emptyText }) {
     return out;
   }, [columns, rows]);
 
-  // Filter dan sorting
   const filtered = useMemo(() => {
     let data = rows.filter((r) =>
       columns.every((c) => matches(c, r, filters[c.key])),
@@ -400,7 +397,9 @@ function DataTable({ columns, rows, emptyText }) {
           }
 
           return (
-            String(va).localeCompare(String(vb), "id", { numeric: true }) * mult
+            String(va).localeCompare(String(vb), "id", {
+              numeric: true,
+            }) * mult
           );
         });
       }
@@ -409,9 +408,7 @@ function DataTable({ columns, rows, emptyText }) {
     return data;
   }, [rows, columns, filters, sort]);
 
-  // Pagination
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
-
   const current = Math.min(page, totalPages);
 
   const pageRows = filtered.slice(
@@ -453,7 +450,6 @@ function DataTable({ columns, rows, emptyText }) {
           : { key: null, dir: "asc" },
     );
 
-  // Tampilan filter
   const renderFilter = (c) => {
     const f = filters[c.key];
 
@@ -487,7 +483,6 @@ function DataTable({ columns, rows, emptyText }) {
             onChange={(e) => setText(c.key, e.target.value)}
           >
             <option value="">Semua</option>
-
             {(c.key === "overtime"
               ? ["Ya", "Tidak"]
               : (selectOptions[c.key] ?? [])
@@ -508,7 +503,6 @@ function DataTable({ columns, rows, emptyText }) {
               value={f?.from ?? ""}
               onChange={(e) => setRange(c.key, "from", e.target.value)}
             />
-
             <input
               type="number"
               placeholder="Maks"
@@ -525,10 +519,11 @@ function DataTable({ columns, rows, emptyText }) {
               type="date"
               title="Pilih tanggal"
               value={f ?? ""}
-              onChange={(e) => setFilter(c.key, e.target.value)}
+              onChange={(e) => setText(c.key, e.target.value)}
             />
           </div>
         );
+
       default:
         return null;
     }
@@ -560,7 +555,6 @@ function DataTable({ columns, rows, emptyText }) {
           <thead>
             <tr>
               <th className="dl-no">No</th>
-
               {columns.map((c) => (
                 <th
                   key={c.key}
@@ -568,7 +562,6 @@ function DataTable({ columns, rows, emptyText }) {
                   className="dl-sortable"
                 >
                   {c.label}
-
                   <span className="dl-arrow">
                     {sort.key === c.key
                       ? sort.dir === "asc"
@@ -582,7 +575,6 @@ function DataTable({ columns, rows, emptyText }) {
 
             <tr className="dl-filter-row">
               <th />
-
               {columns.map((c) => (
                 <th key={c.key}>{renderFilter(c)}</th>
               ))}
@@ -609,7 +601,9 @@ function DataTable({ columns, rows, emptyText }) {
                     const v = c.render ? c.render(r) : c.get(r);
 
                     return (
-                      <td key={c.key}>{v === "" || v == null ? "-" : v}</td>
+                      <td key={c.key}>
+                        {v === "" || v == null ? "-" : v}
+                      </td>
                     );
                   })}
                 </tr>
@@ -664,97 +658,104 @@ function DaftarDaily() {
   const [error, setError] = useState("");
   const [position, setPosition] = useState("");
 
+  // STATE MODAL IMPORT
+  const [modalImport, setModalImport] = useState(false);
+
   // ===================================================
   // AMBIL DATA SUPABASE
   // ===================================================
 
+  const loadData = useCallback(async () => {
+    setLoading(true);
+    setError("");
+
+    try {
+      const [adm, fld, emp, seg] = await Promise.all([
+        supabase
+          .from("daily_report_office")
+          .select("*")
+          .order("report_date", { ascending: false })
+          .order("created_at", { ascending: false }),
+
+        supabase
+          .from("field_daily_reports")
+          .select("*")
+          .order("report_date", { ascending: false })
+          .order("created_at", { ascending: false }),
+
+        supabase
+          .from("employees")
+          .select("no_batch, employee_name, user_id"),
+
+        supabase
+          .from("segments")
+          .select("work_order, no_segment, segment_desc")
+          .order("no_segment", { ascending: true }),
+      ]);
+
+      const errs = [
+        adm.error && "Daily admin: " + adm.error.message,
+        fld.error && "Daily lapangan: " + fld.error.message,
+        emp.error && "Karyawan: " + emp.error.message,
+        seg.error && "Segment: " + seg.error.message,
+      ].filter(Boolean);
+
+      if (errs.length > 0) {
+        setError(errs.join(" | "));
+      }
+
+      setAdminRows(adm.data ?? []);
+      setFieldRows(fld.data ?? []);
+      setEmployees(emp.data ?? []);
+      setSegments(seg.data ?? []);
+
+      console.log("DATA SEGMENTS:", seg.data);
+      console.log("DATA FIELD REPORTS:", fld.data);
+    } catch (err) {
+      console.error("Gagal memuat daftar daily:", err);
+      setError(err.message || "Terjadi kesalahan saat memuat data.");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
-    const load = async () => {
-      setLoading(true);
-      setError("");
+    loadData();
+  }, [loadData]);
 
+  // ===================================================
+  // MENGAMBIL POSISI USER LOGIN
+  // ===================================================
+
+  useEffect(() => {
+    const loadPosition = async () => {
       try {
-        const [adm, fld, emp, seg] = await Promise.all([
-          supabase
-            .from("daily_report_office")
-            .select("*")
-            .order("report_date", {
-              ascending: false,
-            })
-            .order("created_at", {
-              ascending: false,
-            }),
-
-          supabase
-            .from("field_daily_reports")
-            .select("*")
-            .order("report_date", {
-              ascending: false,
-            })
-            .order("created_at", {
-              ascending: false,
-            }),
-
-          supabase.from("employees").select("no_batch, employee_name, user_id"),
-
-          supabase
-            .from("segments")
-            .select("work_order, no_segment, segment_desc")
-            .order("no_segment", {
-              ascending: true,
-            }),
-        ]);
-
-        const errs = [
-          adm.error && "Daily admin: " + adm.error.message,
-          fld.error && "Daily lapangan: " + fld.error.message,
-          emp.error && "Karyawan: " + emp.error.message,
-          seg.error && "Segment: " + seg.error.message,
-        ].filter(Boolean);
-
-        if (errs.length > 0) {
-          setError(errs.join(" | "));
-        }
-
-        setAdminRows(adm.data ?? []);
-        setFieldRows(fld.data ?? []);
-        setEmployees(emp.data ?? []);
-        setSegments(seg.data ?? []);
-
-        console.log("DATA SEGMENTS:", seg.data);
-        console.log("DATA FIELD REPORTS:", fld.data);
-
-        // Mengambil posisi user login
         const {
           data: { user },
+          error: authError,
         } = await supabase.auth.getUser();
 
-        if (user) {
-          const { data: me, error: meError } = await supabase
-            .from("employees")
-            .select("employee_position")
-            .eq("user_id", user.id)
-            .maybeSingle();
+        if (authError) throw authError;
+        if (!user) return;
 
-          if (meError) {
-            console.error("Gagal mengambil posisi:", meError);
-          }
+        const { data: me, error: meError } = await supabase
+          .from("employees")
+          .select("employee_position")
+          .eq("user_id", user.id)
+          .maybeSingle();
 
-          const pos = normalizePosition(me?.employee_position);
+        if (meError) throw meError;
 
-          setPosition(pos);
-          setTab(pos === "pmcow" ? "lapangan" : "admin");
-        }
+        const pos = normalizePosition(me?.employee_position);
+
+        setPosition(pos);
+        setTab(pos === "pmcow" ? "lapangan" : "admin");
       } catch (err) {
-        console.error("Gagal memuat daftar daily:", err);
-
-        setError(err.message || "Terjadi kesalahan saat memuat data.");
-      } finally {
-        setLoading(false);
+        console.error("Gagal mengambil posisi user:", err);
       }
     };
 
-    load();
+    loadPosition();
   }, []);
 
   // ===================================================
@@ -820,6 +821,15 @@ function DaftarDaily() {
     });
   };
 
+  // ===================================================
+  // IMPORT BERHASIL
+  // ===================================================
+
+  const handleImportSuccess = async () => {
+    await loadData();
+    setModalImport(false);
+  };
+
   const isAdmin = tab === "admin";
   const formTarget = FORM_BY_POSITION[position];
 
@@ -840,27 +850,43 @@ function DaftarDaily() {
           </div>
 
           <section className="df-card">
+            {/* TOMBOL INPUT, IMPORT EXCEL, DAN LOGOUT */}
+
             <div className="dl-top">
-              {formTarget ? (
+              <div className="dl-top-actions">
+                {/* TOMBOL IMPORT EXCEL */}
                 <button
                   type="button"
-                  className="df-btn-primary"
-                  onClick={() => navigate(formTarget.path)}
+                  className="df-btn-outline"
+                  onClick={() => setModalImport(true)}
                 >
-                  {formTarget.label}
+                  <i className="bi bi-file-earmark-excel"></i>
+                  Import Excel Daily
                 </button>
-              ) : (
-                <span />
-              )}
 
+                {/* TOMBOL INPUT DAILY */}
+                {formTarget && (
+                  <button
+                    type="button"
+                    className="df-btn-primary"
+                    onClick={() => navigate(formTarget.path)}
+                  >
+                    {formTarget.label}
+                  </button>
+                )}
+              </div>
+
+              {/* LOGOUT */}
               <button
                 type="button"
                 className="df-btn-logout"
                 onClick={handleLogout}
               >
-                <i className="bi bi-box-arrow-right" /> Logout
+                <i className="bi bi-box-arrow-right"></i> Logout
               </button>
             </div>
+
+            {/* TAB DAILY */}
 
             <div className="dl-tabs" role="tablist">
               <button
@@ -870,7 +896,8 @@ function DaftarDaily() {
                 className={isAdmin ? "dl-tab active" : "dl-tab"}
                 onClick={() => setTab("admin")}
               >
-                Daily Admin <span className="dl-count">{adminRows.length}</span>
+                Daily Admin
+                <span className="dl-count">{adminRows.length}</span>
               </button>
 
               <button
@@ -880,12 +907,20 @@ function DaftarDaily() {
                 className={!isAdmin ? "dl-tab active" : "dl-tab"}
                 onClick={() => setTab("lapangan")}
               >
-                Daily Lapangan{" "}
+                Daily Lapangan
                 <span className="dl-count">{fieldRows.length}</span>
               </button>
             </div>
 
-            {error && <div className="df-alert df-alert-error">{error}</div>}
+            {/* PESAN ERROR */}
+
+            {error && (
+              <div className="df-alert df-alert-error">
+                {error}
+              </div>
+            )}
+
+            {/* TABEL DAILY */}
 
             {loading ? (
               <p className="dl-loading">Memuat data...</p>
@@ -910,6 +945,52 @@ function DaftarDaily() {
 
       <Footer />
 
+      {/* =================================================
+          MODAL IMPORT EXCEL DAILY
+      ================================================= */}
+
+      {modalImport && (
+        <div
+          className="dl-modal-backdrop"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) {
+              setModalImport(false);
+            }
+          }}
+        >
+          <div
+            className="dl-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="dl-modal-title"
+          >
+            <div className="dl-modal-header">
+              <h3 id="dl-modal-title">
+                Import Daily Report Lapangan
+              </h3>
+
+              <button
+                type="button"
+                className="dl-modal-close"
+                onClick={() => setModalImport(false)}
+                aria-label="Tutup modal"
+              >
+                ×
+              </button>
+            </div>
+
+            <div className="dl-modal-body">
+              <FieldDailyReportImport
+                onClose={() => setModalImport(false)}
+                onImported={handleImportSuccess}
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* CSS */}
+
       <style>{`
         .dl-wrap {
           max-width: 1400px;
@@ -922,6 +1003,13 @@ function DaftarDaily() {
           gap: 12px;
           flex-wrap: wrap;
           margin-bottom: 18px;
+        }
+
+        .dl-top-actions {
+          display: flex;
+          align-items: center;
+          gap: 10px;
+          flex-wrap: wrap;
         }
 
         .dl-tabs {
@@ -1051,6 +1139,96 @@ function DaftarDaily() {
           padding: 24px 0;
           text-align: center;
           color: #5b6573;
+        }
+
+        /* MODAL IMPORT */
+
+        .dl-modal-backdrop {
+          position: fixed;
+          inset: 0;
+          z-index: 9999;
+          background: rgba(15, 23, 42, 0.60);
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          padding: 20px;
+        }
+
+        .dl-modal {
+          width: 100%;
+          max-width: 850px;
+          max-height: 90vh;
+          overflow-y: auto;
+          background: #fff;
+          border-radius: 14px;
+          box-shadow: 0 20px 50px rgba(0, 0, 0, 0.20);
+          animation: dlModalShow 0.2s ease-out;
+        }
+
+        .dl-modal-header {
+          position: sticky;
+          top: 0;
+          z-index: 2;
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          padding: 16px 22px;
+          background: #fff;
+          border-bottom: 1px solid #e5e7eb;
+        }
+
+        .dl-modal-header h3 {
+          margin: 0;
+          font-size: 18px;
+          font-weight: 600;
+          color: #1e293b;
+        }
+
+        .dl-modal-close {
+          border: none;
+          background: transparent;
+          font-size: 28px;
+          line-height: 1;
+          cursor: pointer;
+          color: #64748b;
+          padding: 0 4px;
+        }
+
+        .dl-modal-close:hover {
+          color: #dc2626;
+        }
+
+        .dl-modal-body {
+          padding: 20px;
+        }
+
+        @keyframes dlModalShow {
+          from {
+            opacity: 0;
+            transform: translateY(10px);
+          }
+          to {
+            opacity: 1;
+            transform: translateY(0);
+          }
+        }
+
+        @media (max-width: 600px) {
+          .dl-modal-backdrop {
+            padding: 10px;
+          }
+
+          .dl-modal {
+            max-height: 95vh;
+          }
+
+          .dl-modal-body {
+            padding: 12px;
+          }
+
+          .dl-modal-header {
+            padding: 14px 16px;
+          }
         }
       `}</style>
 

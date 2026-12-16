@@ -54,6 +54,157 @@ const isJobType = (block) => block.workType === 'UTM' || block.workType === 'On 
 // Style inline agar tombol tidak tertutup elemen lain (override CSS)
 const clickableStyle = { position: 'relative', zIndex: 5, pointerEvents: 'auto', cursor: 'pointer' };
 
+/*
+ * Dropdown searchable tanpa kolom/label pencarian terpisah.
+ * Pengguna langsung mengetik pada field dropdown, misalnya "0487".
+ */
+function SearchableSelect({
+    value,
+    onChange,
+    options,
+    placeholder = 'Pilih...',
+    disabled = false,
+    required = false,
+    ariaLabel,
+}) {
+    const [open, setOpen] = useState(false);
+    const [query, setQuery] = useState('');
+
+    const selected = options.find((option) => String(option.value) === String(value));
+    const filteredOptions = options.filter((option) => {
+        const keyword = query.trim().toLowerCase();
+        if (!keyword) return true;
+        return (
+            String(option.label ?? '').toLowerCase().includes(keyword) ||
+            String(option.value ?? '').toLowerCase().includes(keyword)
+        );
+    });
+
+    const selectOption = (option) => {
+        if (option.disabled) return;
+        onChange(option.value);
+        setQuery('');
+        setOpen(false);
+    };
+
+    return (
+        <div
+            className="searchable-select"
+            style={{ position: 'relative', width: '100%' }}
+        >
+            <input
+                type="text"
+                role="combobox"
+                aria-label={ariaLabel}
+                aria-autocomplete="list"
+                aria-expanded={open}
+                autoComplete="off"
+                value={open ? query : selected?.label ?? ''}
+                placeholder={selected?.label || placeholder}
+                disabled={disabled}
+                required={required && !value}
+                onFocus={() => {
+                    setQuery('');
+                    setOpen(true);
+                }}
+                onChange={(event) => {
+                    setQuery(event.target.value);
+                    setOpen(true);
+                }}
+                onBlur={() => {
+                    // Pilihan memakai onMouseDown agar sempat diproses sebelum field kehilangan fokus.
+                    setOpen(false);
+                    setQuery('');
+                }}
+                onKeyDown={(event) => {
+                    if (event.key === 'Escape') {
+                        setOpen(false);
+                        setQuery('');
+                    }
+                    if (event.key === 'Enter' && open && filteredOptions.length === 1) {
+                        event.preventDefault();
+                        selectOption(filteredOptions[0]);
+                    }
+                }}
+                style={{ width: '100%', boxSizing: 'border-box' }}
+            />
+
+            {open && !disabled && (
+                <div
+                    role="listbox"
+                    className="searchable-select-options"
+                    style={{
+                        position: 'absolute',
+                        top: 'calc(100% + 5px)',
+                        left: 0,
+                        right: 0,
+                        zIndex: 100,
+                        maxHeight: 240,
+                        overflowY: 'auto',
+                        background: '#fff',
+                        border: '1px solid #d8dee9',
+                        borderRadius: 10,
+                        boxShadow: '0 10px 24px rgba(15, 23, 42, 0.12)',
+                        padding: 5,
+                    }}
+                >
+                    {filteredOptions.length ? (
+                        filteredOptions.map((option) => (
+                            <button
+                                key={String(option.value)}
+                                type="button"
+                                role="option"
+                                aria-selected={String(option.value) === String(value)}
+                                disabled={option.disabled}
+                                onMouseDown={(event) => event.preventDefault()}
+                                onClick={() => selectOption(option)}
+                                style={{
+                                    display: 'block',
+                                    width: '100%',
+                                    border: 0,
+                                    borderRadius: 7,
+                                    padding: '9px 10px',
+                                    textAlign: 'left',
+                                    background:
+                                        String(option.value) === String(value) ? '#eff6ff' : '#fff',
+                                    color: option.disabled ? '#9ca3af' : '#1f2937',
+                                    cursor: option.disabled ? 'not-allowed' : 'pointer',
+                                }}
+                            >
+                                {option.label}
+                            </button>
+                        ))
+                    ) : (
+                        <div style={{ padding: '10px', color: '#6b7280', fontSize: 13 }}>
+                            Tidak ada opsi yang cocok.
+                        </div>
+                    )}
+                </div>
+            )}
+        </div>
+    );
+}
+
+// Ambil SEMUA segment per 1000 baris (Supabase membatasi jumlah baris per request)
+const fetchAllSegments = async () => {
+    const rows = [];
+
+    while (true) {
+        const { data, error } = await supabase
+            .from('segments')
+            .select('work_order, spk_number, no_segment, segment_desc, location')
+            .order('spk_number')
+            .order('no_segment')
+            .order('work_order')
+            .range(rows.length, rows.length + 999);
+
+        if (error) return { data: null, error };
+        if (!data.length) return { data: rows, error: null };
+
+        rows.push(...data);
+    }
+};
+
 function FieldDailyReport() {
     const [lead, setLead] = useState(null); // kepala tim (PMCoW) yang sedang login
     const [crewOptions, setCrewOptions] = useState([]); // CREW dan PMCOW (asisten)
@@ -127,12 +278,10 @@ function FieldDailyReport() {
             else setSpkList(spkData ?? []);
 
             // 4. Daftar Segmen (location = area pekerjaan)
-            const { data: segmentData, error: segmentError } = await supabase
-                .from('segments')
-                .select('work_order, spk_number, no_segment, segment_desc, location');
+            const { data: segmentData, error: segmentError } = await fetchAllSegments();
 
             if (segmentError) console.error('Gagal mengambil segmen:', segmentError.message);
-            else setSegmentList(segmentData ?? []);
+            else setSegmentList(segmentData);
         };
 
         load();
@@ -255,9 +404,9 @@ function FieldDailyReport() {
                 idx !== i
                     ? b
                     : {
-                          ...b,
-                          segments: b.segments.map((s, k) => (k === j ? { ...s, [key]: value } : s)),
-                      },
+                        ...b,
+                        segments: b.segments.map((s, k) => (k === j ? { ...s, [key]: value } : s)),
+                    },
             ),
         );
 
@@ -429,9 +578,7 @@ function FieldDailyReport() {
             if (error) throw error;
 
             // Muat ulang daftar segment agar segment On Plot yang baru muncul di dropdown
-            const { data: freshSegments } = await supabase
-                .from('segments')
-                .select('work_order, spk_number, no_segment, segment_desc, location');
+            const { data: freshSegments } = await fetchAllSegments();
             if (freshSegments) setSegmentList(freshSegments);
 
             setMessage({
@@ -471,7 +618,7 @@ function FieldDailyReport() {
                     <div className="field-breadcrumb">
                         <Link to="/">Beranda</Link>
                         <span>/</span>Daily Report Lapangan
-                        <Link to="/formDailyOffice">Form Admin ↗</Link>
+                        <Link to="/DaftarDaily">kembali</Link>
                     </div>
 
                     <section className="field-heading">
@@ -604,32 +751,45 @@ function FieldDailyReport() {
                                     </select>
                                 </label>
                             </div>
-                            <div className="field-crew-list">
+                            <div
+                                className="field-crew-list"
+                                style={{
+                                    display: 'grid',
+                                    gridTemplateColumns: 'minmax(0, 1fr)',
+                                    gap: 12,
+                                }}
+                            >
                                 {form.crew.map((member, index) => (
-                                    <label className="field-crew-option" key={index}>
+                                    <label
+                                        className="field-crew-option"
+                                        key={index}
+                                        style={{
+                                            display: 'grid',
+                                            gridTemplateColumns: '40px minmax(130px, 0.8fr) minmax(280px, 1.6fr)',
+                                            alignItems: 'center',
+                                            gap: 14,
+                                            width: '100%',
+                                        }}
+                                    >
                                         <span className="field-avatar">{String(index + 1).padStart(2, '0')}</span>
                                         <span className="field-crew-name">
                                             Crew {index + 1}
                                             <small>Pilih nama pekerja yang ditugaskan</small>
                                         </span>
-                                        <select
-                                            aria-label={`Nama crew ${index + 1}`}
+                                        <div style={{ width: '100%', minWidth: 0 }}>
+                                            <SearchableSelect
+                                            ariaLabel={`Nama crew ${index + 1}`}
                                             value={member}
-                                            onChange={(e) => updateCrewMember(index, e.target.value)}
+                                            onChange={(value) => updateCrewMember(index, value)}
+                                            placeholder="Cari / pilih pekerja"
                                             required
-                                        >
-                                            <option value="">Pilih pekerja</option>
-                                            {assistantOptions.map((emp) => (
-                                                <option
-                                                    key={emp.no_batch}
-                                                    value={emp.no_batch}
-                                                    disabled={form.crew.includes(emp.no_batch) && member !== emp.no_batch}
-                                                >
-                                                    {emp.employee_name}
-                                                    {emp.employee_position === 'PMCOW' ? ' (PMCoW, asisten)' : ''}
-                                                </option>
-                                            ))}
-                                        </select>
+                                            options={assistantOptions.map((emp) => ({
+                                                value: emp.no_batch,
+                                                label: `${emp.employee_name}${emp.employee_position === 'PMCOW' ? ' (PMCoW, asisten)' : ''}`,
+                                                disabled: form.crew.includes(emp.no_batch) && member !== emp.no_batch,
+                                            }))}
+                                            />
+                                        </div>
                                     </label>
                                 ))}
                             </div>
@@ -733,18 +893,16 @@ function FieldDailyReport() {
                                         <div className="field-form-grid field-spk-grid">
                                             <label>
                                                 Nomor SPK <b>*</b>
-                                                <select
+                                                <SearchableSelect
                                                     value={block.spkNo}
-                                                    onChange={(e) => changeSpk(i, e.target.value)}
+                                                    onChange={(value) => changeSpk(i, value)}
+                                                    placeholder="Cari / pilih Nomor SPK"
                                                     required
-                                                >
-                                                    <option value="">Pilih SPK</option>
-                                                    {spkList.map((spk) => (
-                                                        <option key={spk.spk_number} value={spk.spk_number}>
-                                                            {spk.spk_number}
-                                                        </option>
-                                                    ))}
-                                                </select>
+                                                    options={spkList.map((spk) => ({
+                                                        value: String(spk.spk_number),
+                                                        label: String(spk.spk_number),
+                                                    }))}
+                                                />
                                             </label>
                                             <label>
                                                 Jenis pekerjaan <b>*</b>
@@ -843,34 +1001,28 @@ function FieldDailyReport() {
                                                                     required
                                                                 />
                                                             ) : (
-                                                                <select
+                                                                <SearchableSelect
                                                                     value={segment.workOrder}
-                                                                    onChange={(e) =>
-                                                                        updateSegment(i, j, 'workOrder', e.target.value)
+                                                                    onChange={(value) =>
+                                                                        updateSegment(i, j, 'workOrder', value)
+                                                                    }
+                                                                    placeholder={
+                                                                        block.spkNo
+                                                                            ? 'Cari / pilih Segment'
+                                                                            : 'Pilih nomor SPK dulu'
                                                                     }
                                                                     required
                                                                     disabled={!block.spkNo}
-                                                                >
-                                                                    <option value="">
-                                                                        {block.spkNo
-                                                                            ? 'Pilih Segment'
-                                                                            : 'Pilih nomor SPK dulu'}
-                                                                    </option>
-                                                                    {segmentOptions.map((s) => (
-                                                                        <option
-                                                                            key={s.work_order}
-                                                                            value={s.work_order}
-                                                                            disabled={block.segments.some(
-                                                                                (x, k) =>
-                                                                                    k !== j &&
-                                                                                    String(x.workOrder) ===
-                                                                                        String(s.work_order),
-                                                                            )}
-                                                                        >
-                                                                            {s.no_segment}. {s.segment_desc}
-                                                                        </option>
-                                                                    ))}
-                                                                </select>
+                                                                    options={segmentOptions.map((s) => ({
+                                                                        value: String(s.work_order),
+                                                                        label: `${s.no_segment}. ${s.segment_desc}`,
+                                                                        disabled: block.segments.some(
+                                                                            (x, k) =>
+                                                                                k !== j &&
+                                                                                String(x.workOrder) === String(s.work_order),
+                                                                        ),
+                                                                    }))}
+                                                                />
                                                             )}
                                                         </label>
 
@@ -952,32 +1104,32 @@ function FieldDailyReport() {
 
                                                         {!marking && (
                                                             <>
-                                                            <label>
-                                                                Joint awal {jobType && <b>*</b>}
-                                                                <input
-                                                                    type="number"
-                                                                    min="0"
-                                                                    value={segment.jointStart}
-                                                                    onChange={(e) =>
-                                                                        updateSegment(i, j, 'jointStart', e.target.value)
-                                                                    }
-                                                                    placeholder="1"
-                                                                    required={jobType}
-                                                                />
-                                                            </label>
-                                                            <label>
-                                                                Joint akhir {jobType && <b>*</b>}
-                                                                <input
-                                                                    type="number"
-                                                                    min="0"
-                                                                    value={segment.jointEnd}
-                                                                    onChange={(e) =>
-                                                                        updateSegment(i, j, 'jointEnd', e.target.value)
-                                                                    }
-                                                                    placeholder="47"
-                                                                    required={jobType}
-                                                                />
-                                                            </label>
+                                                                <label>
+                                                                    Joint awal {jobType && <b>*</b>}
+                                                                    <input
+                                                                        type="number"
+                                                                        min="0"
+                                                                        value={segment.jointStart}
+                                                                        onChange={(e) =>
+                                                                            updateSegment(i, j, 'jointStart', e.target.value)
+                                                                        }
+                                                                        placeholder="1"
+                                                                        required={jobType}
+                                                                    />
+                                                                </label>
+                                                                <label>
+                                                                    Joint akhir {jobType && <b>*</b>}
+                                                                    <input
+                                                                        type="number"
+                                                                        min="0"
+                                                                        value={segment.jointEnd}
+                                                                        onChange={(e) =>
+                                                                            updateSegment(i, j, 'jointEnd', e.target.value)
+                                                                        }
+                                                                        placeholder="47"
+                                                                        required={jobType}
+                                                                    />
+                                                                </label>
                                                             </>
                                                         )}
                                                         <label>

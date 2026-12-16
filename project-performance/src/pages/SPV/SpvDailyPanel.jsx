@@ -1,4 +1,6 @@
 import { useMemo, useState } from "react";
+// Sesuaikan path ini dengan lokasi FieldDailyReportImport di project Anda
+import FieldDailyReportImport from "../Field/FieldDailyReportImport";
 import DataTable, {
   toLocalDate,
   fmtDate,
@@ -105,7 +107,6 @@ const adminColumns = (batchMap) => [
   },
 ];
 
-
 const fieldColumns = (batchMap, segmentMap) => [
   {
     key: "report_date",
@@ -135,9 +136,7 @@ const fieldColumns = (batchMap, segmentMap) => [
     label: "Nama PMCOW",
     type: "select",
     get: (r) =>
-      batchMap[r.batch_pmcow]?.employee_name ??
-      r.batch_pmcow ??
-      "",
+      batchMap[r.batch_pmcow]?.employee_name ?? r.batch_pmcow ?? "",
   },
   {
     key: "permit_no",
@@ -173,10 +172,7 @@ const fieldColumns = (batchMap, segmentMap) => [
       if (list.length === 0) return "-";
 
       return list
-        .map(
-          (s) =>
-            `Segment ${s.no_segment} - ${s.segment_desc ?? "-"}`
-        )
+        .map((s) => `Segment ${s.no_segment} - ${s.segment_desc ?? "-"}`)
         .join("; ");
     },
   },
@@ -223,8 +219,7 @@ const fieldColumns = (batchMap, segmentMap) => [
     key: "total_length",
     label: "Total Panjang",
     type: "number",
-    get: (r) =>
-      r.total_length == null ? "" : Number(r.total_length),
+    get: (r) => (r.total_length == null ? "" : Number(r.total_length)),
   },
   {
     key: "notes",
@@ -249,6 +244,42 @@ const fieldColumns = (batchMap, segmentMap) => [
   },
 ];
 
+const styles = {
+  head: {
+    display: "flex",
+    justifyContent: "space-between",
+    alignItems: "center",
+    gap: 12,
+    flexWrap: "wrap",
+  },
+  importButton: {
+    background: "#198754",
+    color: "#fff",
+    border: 0,
+    borderRadius: 8,
+    padding: "10px 16px",
+    fontWeight: 600,
+    cursor: "pointer",
+  },
+  backdrop: {
+    position: "fixed",
+    inset: 0,
+    zIndex: 9999,
+    background: "rgba(15,23,42,0.6)",
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "center",
+    padding: 20,
+  },
+  modal: {
+    width: "100%",
+    maxWidth: 850,
+    maxHeight: "90vh",
+    overflowY: "auto",
+    background: "#fff",
+    borderRadius: 14,
+  },
+};
 
 export default function SpvDailyPanel({
   adminRows = [],
@@ -257,8 +288,16 @@ export default function SpvDailyPanel({
   segments = [],
 }) {
   const [tab, setTab] = useState("admin");
+  const [modalImport, setModalImport] = useState(false);
+  const [adaDataBaru, setAdaDataBaru] = useState(false);
 
   const isAdmin = tab === "admin";
+
+  const tutupModal = () => {
+    setModalImport(false);
+    // Muat ulang hanya jika ada import, setelah hasilnya sempat dibaca
+    if (adaDataBaru) window.location.reload();
+  };
 
   const batchMap = useMemo(
     () => Object.fromEntries(employees.map((e) => [e.no_batch, e])),
@@ -268,7 +307,7 @@ export default function SpvDailyPanel({
   // Menghubungkan segment dengan work_order
   const segmentMap = useMemo(() => {
     return segments.reduce((acc, segment) => {
-      const key = String(segment.work_order);
+      const key = String(segment.work_order ?? "").trim();
 
       if (!acc[key]) {
         acc[key] = [];
@@ -289,13 +328,21 @@ export default function SpvDailyPanel({
 
   return (
     <>
-      <div className="sp-page-head">
+      <div className="sp-page-head" style={styles.head}>
         <div>
           <h1 className="sp-title">Daftar Daily</h1>
           <p className="sp-sub">
             Daily admin dan daily lapangan yang sudah diinput
           </p>
         </div>
+
+        <button
+          type="button"
+          style={styles.importButton}
+          onClick={() => setModalImport(true)}
+        >
+          <i className="bi bi-file-earmark-excel"></i> Import Excel Daily
+        </button>
       </div>
 
       <div className="sp-card">
@@ -339,6 +386,17 @@ export default function SpvDailyPanel({
           />
         )}
       </div>
+
+      {modalImport && (
+        <div style={styles.backdrop}>
+          <div style={styles.modal} role="dialog" aria-modal="true">
+            <FieldDailyReportImport
+              onClose={tutupModal}
+              onImported={() => setAdaDataBaru(true)}
+            />
+          </div>
+        </div>
+      )}
     </>
   );
 }
