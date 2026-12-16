@@ -1,3 +1,4 @@
+
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { supabase } from '../../lib/supabase';
@@ -11,13 +12,13 @@ import {
 import Header from '../../components/header';
 import Footer from '../../components/footer';
 
-const STATUS_LIST = ['Finish', 'Continue', 'Revisi'];
+const STATUS_LIST = ['Finish', 'Continue'];
 const WORK_TYPES = ['UTM', 'On Plot', 'Visual', 'Marking Sleeve'];
 
 const blankSegment = () => ({
-    workOrder: '', // work_order dari tabel segments (UTM, Visual, Marking Sleeve)
-    segmentName: '', // On Plot: nama segment diinput manual
-    area: '', // On Plot: area diinput manual
+    workOrder: '',
+    segmentName: '',
+    area: '',
     permitNo: '',
     job: '',
     jointStart: '',
@@ -26,38 +27,33 @@ const blankSegment = () => ({
     status: '',
 });
 
-// Satu blok SPK bisa berisi beberapa segment
 const blankSpk = () => ({ spkNo: '', workType: 'UTM', segments: [blankSegment()] });
 
 const today = new Date().toLocaleDateString('en-CA');
 
-// Sabtu / Minggu otomatis dihitung overtime
 const isWeekend = (dateStr) => {
     if (!dateStr) return false;
     const day = new Date(`${dateStr}T12:00:00`).getDay();
     return day === 0 || day === 6;
 };
 
-// Jumlah joint dihitung dari rentang joint awal - joint akhir
 const jointsOf = (s) =>
     s.jointStart !== '' && s.jointEnd !== ''
         ? Math.max(0, Number(s.jointEnd) - Number(s.jointStart) + 1)
         : 0;
 
-// On Plot: segment diinput manual (tidak dari dropdown)
 const isManual = (block) => block.workType === 'On Plot';
 const isVisual = (block) => block.workType === 'Visual';
 const isMarking = (block) => block.workType === 'Marking Sleeve';
-// Jenis yang dihitung dari JOB (poin = job x 1,11, maksimal 90 per hari)
 const isJobType = (block) => block.workType === 'UTM' || block.workType === 'On Plot';
 
-// Style inline agar tombol tidak tertutup elemen lain (override CSS)
-const clickableStyle = { position: 'relative', zIndex: 5, pointerEvents: 'auto', cursor: 'pointer' };
+const clickableStyle = {
+    position: 'relative',
+    zIndex: 5,
+    pointerEvents: 'auto',
+    cursor: 'pointer',
+};
 
-/*
- * Dropdown searchable tanpa kolom/label pencarian terpisah.
- * Pengguna langsung mengetik pada field dropdown, misalnya "0487".
- */
 function SearchableSelect({
     value,
     onChange,
@@ -70,10 +66,14 @@ function SearchableSelect({
     const [open, setOpen] = useState(false);
     const [query, setQuery] = useState('');
 
-    const selected = options.find((option) => String(option.value) === String(value));
+    const selected = options.find(
+        (option) => String(option.value) === String(value),
+    );
+
     const filteredOptions = options.filter((option) => {
         const keyword = query.trim().toLowerCase();
         if (!keyword) return true;
+
         return (
             String(option.label ?? '').toLowerCase().includes(keyword) ||
             String(option.value ?? '').toLowerCase().includes(keyword)
@@ -112,7 +112,6 @@ function SearchableSelect({
                     setOpen(true);
                 }}
                 onBlur={() => {
-                    // Pilihan memakai onMouseDown agar sempat diproses sebelum field kehilangan fokus.
                     setOpen(false);
                     setQuery('');
                 }}
@@ -121,6 +120,7 @@ function SearchableSelect({
                         setOpen(false);
                         setQuery('');
                     }
+
                     if (event.key === 'Enter' && open && filteredOptions.length === 1) {
                         event.preventDefault();
                         selectOption(filteredOptions[0]);
@@ -166,7 +166,9 @@ function SearchableSelect({
                                     padding: '9px 10px',
                                     textAlign: 'left',
                                     background:
-                                        String(option.value) === String(value) ? '#eff6ff' : '#fff',
+                                        String(option.value) === String(value)
+                                            ? '#eff6ff'
+                                            : '#fff',
                                     color: option.disabled ? '#9ca3af' : '#1f2937',
                                     cursor: option.disabled ? 'not-allowed' : 'pointer',
                                 }}
@@ -185,7 +187,6 @@ function SearchableSelect({
     );
 }
 
-// Ambil SEMUA segment per 1000 baris (Supabase membatasi jumlah baris per request)
 const fetchAllSegments = async () => {
     const rows = [];
 
@@ -206,8 +207,8 @@ const fetchAllSegments = async () => {
 };
 
 function FieldDailyReport() {
-    const [lead, setLead] = useState(null); // kepala tim (PMCoW) yang sedang login
-    const [crewOptions, setCrewOptions] = useState([]); // CREW dan PMCOW (asisten)
+    const [lead, setLead] = useState(null);
+    const [crewOptions, setCrewOptions] = useState([]);
     const [spkList, setSpkList] = useState([]);
     const [segmentList, setSegmentList] = useState([]);
 
@@ -219,18 +220,23 @@ function FieldDailyReport() {
         workEnd: '',
         notes: '',
     });
+
     const [spkBlocks, setSpkBlocks] = useState([blankSpk()]);
     const [message, setMessage] = useState(null);
     const [saving, setSaving] = useState(false);
-    // saldo tabungan job PMCoW (sebelum tanggal laporan) dan job yang sudah tersimpan hari itu
-    const [savings, setSavings] = useState({ balanceBefore: 0, jobsOnDate: 0, loading: false, error: '' });
+
+    const [savings, setSavings] = useState({
+        balanceBefore: 0,
+        jobsOnDate: 0,
+        loading: false,
+        error: '',
+    });
+
     const [savingsKey, setSavingsKey] = useState(0);
     const navigate = useNavigate();
 
-    /* ---------- Muat kepala tim (user login), daftar crew, SPK & segment ---------- */
     useEffect(() => {
         const load = async () => {
-            // 1. User login
             const {
                 data: { user },
             } = await supabase.auth.getUser();
@@ -242,11 +248,13 @@ function FieldDailyReport() {
                     .eq('user_id', user.id)
                     .maybeSingle();
 
-                if (meError) console.error('Gagal memuat data kepala tim:', meError.message);
-                else if (me) setLead(me);
+                if (meError) {
+                    console.error('Gagal memuat data kepala tim:', meError.message);
+                } else if (me) {
+                    setLead(me);
+                }
             }
 
-            // 2. Daftar crew + PMCoW lain yang bisa ikut sebagai asisten
             const { data: crewData, error: crewError } = await supabase
                 .from('employees')
                 .select('no_batch, employee_name, employee_position')
@@ -268,26 +276,29 @@ function FieldDailyReport() {
                 );
             }
 
-            // 3. Daftar SPK
             const { data: spkData, error: spkError } = await supabase
                 .from('spk')
                 .select('spk_number')
                 .order('spk_number');
 
-            if (spkError) console.error('Gagal mengambil SPK:', spkError.message);
-            else setSpkList(spkData ?? []);
+            if (spkError) {
+                console.error('Gagal mengambil SPK:', spkError.message);
+            } else {
+                setSpkList(spkData ?? []);
+            }
 
-            // 4. Daftar Segmen (location = area pekerjaan)
             const { data: segmentData, error: segmentError } = await fetchAllSegments();
 
-            if (segmentError) console.error('Gagal mengambil segmen:', segmentError.message);
-            else setSegmentList(segmentData);
+            if (segmentError) {
+                console.error('Gagal mengambil segmen:', segmentError.message);
+            } else {
+                setSegmentList(segmentData);
+            }
         };
 
         load();
     }, []);
 
-    /* ---------- Saldo tabungan job ---------- */
     useEffect(() => {
         if (!lead?.no_batch || !form.reportDate) return undefined;
 
@@ -296,10 +307,18 @@ function FieldDailyReport() {
 
         fetchPmcowSavings(lead.no_batch, form.reportDate)
             .then((result) => {
-                if (!cancelled) setSavings({ ...result, loading: false, error: '' });
+                if (!cancelled) {
+                    setSavings({ ...result, loading: false, error: '' });
+                }
             })
             .catch((err) => {
-                if (!cancelled) setSavings((old) => ({ ...old, loading: false, error: err.message }));
+                if (!cancelled) {
+                    setSavings((old) => ({
+                        ...old,
+                        loading: false,
+                        error: err.message,
+                    }));
+                }
             });
 
         return () => {
@@ -312,16 +331,21 @@ function FieldDailyReport() {
         navigate('/login', { replace: true });
     };
 
-    const allSegments = useMemo(() => spkBlocks.flatMap((b) => b.segments), [spkBlocks]);
+    const allSegments = useMemo(
+        () => spkBlocks.flatMap((b) => b.segments),
+        [spkBlocks],
+    );
+
     const totalJoints = useMemo(
         () => allSegments.reduce((sum, s) => sum + jointsOf(s), 0),
         [allSegments],
     );
+
     const totalLength = useMemo(
         () => allSegments.reduce((sum, s) => sum + (Number(s.length) || 0), 0),
         [allSegments],
     );
-    // total job (UTM + On Plot) = penjumlahan nilai kolom Job
+
     const totalJobs = useMemo(
         () =>
             spkBlocks
@@ -330,7 +354,7 @@ function FieldDailyReport() {
                 .reduce((sum, s) => sum + parseJob(s.job), 0),
         [spkBlocks],
     );
-    // total km visual (per segment dibulatkan ke atas)
+
     const totalVisualKm = useMemo(
         () =>
             spkBlocks
@@ -340,7 +364,6 @@ function FieldDailyReport() {
         [spkBlocks],
     );
 
-    // total pairs marking sleeve: seluruh panjang marking / 1,2 m, dibulatkan ke atas
     const totalMarkingPairs = useMemo(
         () =>
             meterToMarkingPairs(
@@ -352,49 +375,68 @@ function FieldDailyReport() {
         [spkBlocks],
     );
 
-    // proyeksi tabungan jika laporan yang sedang diisi disimpan
     const savingsPreview = useMemo(() => {
         const dayJobs = savings.jobsOnDate + totalJobs;
-        const { effectiveJobs, earned, used } = applyJobSavings(dayJobs, savings.balanceBefore);
-        const after = Math.round((savings.balanceBefore + earned - used + Number.EPSILON) * 100) / 100;
+        const { effectiveJobs, earned, used } = applyJobSavings(
+            dayJobs,
+            savings.balanceBefore,
+        );
+
+        const after =
+            Math.round(
+                (savings.balanceBefore + earned - used + Number.EPSILON) * 100,
+            ) / 100;
 
         return { dayJobs, effectiveJobs, earned, used, after };
     }, [savings.jobsOnDate, savings.balanceBefore, totalJobs]);
 
     const weekend = isWeekend(form.reportDate);
 
-    // kepala tim tidak boleh memilih dirinya sendiri sebagai crew
     const assistantOptions = crewOptions.filter(
         (e) => e.no_batch !== String(lead?.no_batch ?? '').trim(),
     );
 
-    const update = (key, value) => setForm((old) => ({ ...old, [key]: value }));
+    const update = (key, value) =>
+        setForm((old) => ({ ...old, [key]: value }));
 
-    /* ---------- SPK & segment ---------- */
-    // ganti SPK -> pilihan segment direset
     const changeSpk = (i, spkNo) =>
         setSpkBlocks((old) =>
-            old.map((b, idx) => (idx === i ? { ...b, spkNo, segments: [blankSegment()] } : b)),
+            old.map((b, idx) =>
+                idx === i
+                    ? { ...b, spkNo, segments: [blankSegment()] }
+                    : b,
+            ),
         );
 
-    // ganti jenis pekerjaan -> segment direset (input On Plot berbeda dari dropdown)
     const changeWorkType = (i, workType) =>
         setSpkBlocks((old) =>
-            old.map((b, idx) => (idx === i ? { ...b, workType, segments: [blankSegment()] } : b)),
+            old.map((b, idx) =>
+                idx === i
+                    ? { ...b, workType, segments: [blankSegment()] }
+                    : b,
+            ),
         );
 
     const addSpk = () => setSpkBlocks((old) => [...old, blankSpk()]);
-    const removeSpk = (i) => setSpkBlocks((old) => old.filter((_, idx) => idx !== i));
+
+    const removeSpk = (i) =>
+        setSpkBlocks((old) => old.filter((_, idx) => idx !== i));
 
     const addSegment = (i) =>
         setSpkBlocks((old) =>
-            old.map((b, idx) => (idx === i ? { ...b, segments: [...b.segments, blankSegment()] } : b)),
+            old.map((b, idx) =>
+                idx === i
+                    ? { ...b, segments: [...b.segments, blankSegment()] }
+                    : b,
+            ),
         );
 
     const removeSegment = (i, j) =>
         setSpkBlocks((old) =>
             old.map((b, idx) =>
-                idx === i ? { ...b, segments: b.segments.filter((_, k) => k !== j) } : b,
+                idx === i
+                    ? { ...b, segments: b.segments.filter((_, k) => k !== j) }
+                    : b,
             ),
         );
 
@@ -404,102 +446,151 @@ function FieldDailyReport() {
                 idx !== i
                     ? b
                     : {
-                        ...b,
-                        segments: b.segments.map((s, k) => (k === j ? { ...s, [key]: value } : s)),
-                    },
+                          ...b,
+                          segments: b.segments.map((s, k) =>
+                              k === j ? { ...s, [key]: value } : s,
+                          ),
+                      },
             ),
         );
 
     const findSegment = (workOrder) =>
-        workOrder ? segmentList.find((s) => String(s.work_order) === String(workOrder)) : null;
+        workOrder
+            ? segmentList.find(
+                  (s) => String(s.work_order) === String(workOrder),
+              )
+            : null;
 
-    /* ---------- Crew ---------- */
     const updateCrewCount = (count) => {
         const nextCount = Number(count) || 0;
+
         setForm((old) => ({
             ...old,
             crew: old.crew
                 .slice(0, nextCount)
-                .concat(Array(Math.max(0, nextCount - old.crew.length)).fill('')),
+                .concat(
+                    Array(Math.max(0, nextCount - old.crew.length)).fill(''),
+                ),
         }));
     };
 
     const updateCrewMember = (index, noBatch) => {
         setForm((old) => ({
             ...old,
-            crew: old.crew.map((member, i) => (i === index ? noBatch : member)),
+            crew: old.crew.map((member, i) =>
+                i === index ? noBatch : member,
+            ),
         }));
     };
 
-    /* ---------- Kirim laporan ---------- */
     async function submitReport(event) {
         event.preventDefault();
         setMessage(null);
 
         const fail = (text) => setMessage({ type: 'error', text });
 
-        if (!lead) return fail('Data kepala tim belum termuat. Coba login ulang.');
-        if (!form.crew.length || form.crew.some((b) => !b))
+        if (!lead) {
+            return fail('Data kepala tim belum termuat. Coba login ulang.');
+        }
+
+        if (!form.crew.length || form.crew.some((b) => !b)) {
             return fail('Pilih crew untuk setiap slot yang ditugaskan.');
-        if (new Set(form.crew).size !== form.crew.length) return fail('Setiap crew harus berbeda.');
-        if (form.workStart && form.workEnd && form.workEnd <= form.workStart)
+        }
+
+        if (new Set(form.crew).size !== form.crew.length) {
+            return fail('Setiap crew harus berbeda.');
+        }
+
+        if (form.workStart && form.workEnd && form.workEnd <= form.workStart) {
             return fail('Jam selesai harus lebih besar dari jam mulai.');
-        if (spkBlocks.some((b) => !b.spkNo)) return fail('Pilih nomor SPK pada setiap blok SPK.');
+        }
+
+        if (spkBlocks.some((b) => !b.spkNo)) {
+            return fail('Pilih nomor SPK pada setiap blok SPK.');
+        }
 
         if (
             spkBlocks.some((b) =>
-                b.segments.some((s) => (isManual(b) ? !s.segmentName.trim() : !s.workOrder)),
+                b.segments.some((s) =>
+                    isManual(b) ? !s.segmentName.trim() : !s.workOrder,
+                ),
             )
-        )
+        ) {
             return fail('Isi/pilih segment pada setiap detail pekerjaan.');
+        }
 
-        if (allSegments.some((s) => !s.status))
+        if (allSegments.some((s) => !s.status)) {
             return fail('Pilih status pekerjaan pada setiap segment.');
+        }
 
         if (
             spkBlocks.some(
-                (b) => isJobType(b) && b.segments.some((s) => s.jointStart === '' || s.jointEnd === ''),
+                (b) =>
+                    isJobType(b) &&
+                    b.segments.some(
+                        (s) => s.jointStart === '' || s.jointEnd === '',
+                    ),
             )
-        )
+        ) {
             return fail('Isi joint awal dan joint akhir pada setiap segment.');
+        }
 
         if (
             spkBlocks.some(
-                (b) => (isVisual(b) || isMarking(b)) && b.segments.some((s) => !(Number(s.length) > 0)),
+                (b) =>
+                    (isVisual(b) || isMarking(b)) &&
+                    b.segments.some(!(Number(s.length) > 0)),
             )
-        )
-            return fail('Pekerjaan Visual dan Marking Sleeve wajib mengisi panjang (meter).');
+        ) {
+            return fail(
+                'Pekerjaan Visual dan Marking Sleeve wajib mengisi panjang (meter).',
+            );
+        }
 
         const keys = spkBlocks.flatMap((b) =>
             b.segments.map(
-                (s) => `${b.spkNo}|${b.workType}|${isManual(b) ? s.segmentName.trim().toLowerCase() : s.workOrder}`,
+                (s) =>
+                    `${b.spkNo}|${b.workType}|${isManual(b) ? s.segmentName.trim().toLowerCase() : s.workOrder}`,
             ),
         );
-        if (new Set(keys).size !== keys.length)
+
+        if (new Set(keys).size !== keys.length) {
             return fail('Satu segment hanya boleh dipilih sekali dalam satu laporan.');
+        }
 
         for (const s of allSegments) {
-            if (s.jointStart !== '' && s.jointEnd !== '' && Number(s.jointEnd) < Number(s.jointStart))
+            if (
+                s.jointStart !== '' &&
+                s.jointEnd !== '' &&
+                Number(s.jointEnd) < Number(s.jointStart)
+            ) {
                 return fail('Joint akhir tidak boleh lebih kecil dari joint awal.');
+            }
         }
 
         setSaving(true);
+
         try {
-            const nameMap = Object.fromEntries(crewOptions.map((e) => [e.no_batch, e.employee_name]));
+            const nameMap = Object.fromEntries(
+                crewOptions.map((e) => [e.no_batch, e.employee_name]),
+            );
+
             const crewNames = form.crew.map((b) => nameMap[b]).filter(Boolean);
 
-            // On Plot: nama segment baru disimpan ke tabel segments (atau memakai yang sudah ada)
-            const onPlotMap = {}; // `${spk}|${nama}` -> { work_order, location }
-            const spkCache = {}; // spk -> daftar segment di database
+            const onPlotMap = {};
+            const spkCache = {};
 
             for (const b of spkBlocks) {
                 if (!isManual(b)) continue;
 
                 if (!spkCache[b.spkNo]) {
-                    const { data: existingSegments, error: loadError } = await supabase
-                        .from('segments')
-                        .select('work_order, location, segment_desc, no_segment')
-                        .eq('spk_number', Number(b.spkNo));
+                    const { data: existingSegments, error: loadError } =
+                        await supabase
+                            .from('segments')
+                            .select(
+                                'work_order, location, segment_desc, no_segment',
+                            )
+                            .eq('spk_number', Number(b.spkNo));
 
                     if (loadError) throw loadError;
                     spkCache[b.spkNo] = existingSegments ?? [];
@@ -508,26 +599,39 @@ function FieldDailyReport() {
                 for (const s of b.segments) {
                     const name = s.segmentName.trim();
                     const key = `${b.spkNo}|${name.toLowerCase()}`;
+
                     if (onPlotMap[key]) continue;
 
                     const list = spkCache[b.spkNo];
+
                     let segment = list.find(
-                        (x) => String(x.segment_desc ?? '').trim().toLowerCase() === name.toLowerCase(),
+                        (x) =>
+                            String(x.segment_desc ?? '')
+                                .trim()
+                                .toLowerCase() === name.toLowerCase(),
                     );
 
                     if (!segment) {
-                        const nextNo = list.reduce((max, x) => Math.max(max, Number(x.no_segment) || 0), 0) + 1;
+                        const nextNo =
+                            list.reduce(
+                                (max, x) =>
+                                    Math.max(max, Number(x.no_segment) || 0),
+                                0,
+                            ) + 1;
 
-                        const { data: created, error: insertError } = await supabase
-                            .from('segments')
-                            .insert({
-                                spk_number: Number(b.spkNo),
-                                no_segment: nextNo,
-                                segment_desc: name,
-                                location: s.area.trim() || null,
-                            })
-                            .select('work_order, location, segment_desc, no_segment')
-                            .single();
+                        const { data: created, error: insertError } =
+                            await supabase
+                                .from('segments')
+                                .insert({
+                                    spk_number: Number(b.spkNo),
+                                    no_segment: nextNo,
+                                    segment_desc: name,
+                                    location: s.area.trim() || null,
+                                })
+                                .select(
+                                    'work_order, location, segment_desc, no_segment',
+                                )
+                                .single();
 
                         if (insertError) throw insertError;
 
@@ -539,57 +643,71 @@ function FieldDailyReport() {
                 }
             }
 
-            // Satu baris database per segment
             const rows = spkBlocks.flatMap((b) =>
                 b.segments.map((s) => {
                     const manual = isManual(b);
+
                     const onPlot = manual
-                        ? onPlotMap[`${b.spkNo}|${s.segmentName.trim().toLowerCase()}`]
+                        ? onPlotMap[
+                              `${b.spkNo}|${s.segmentName.trim().toLowerCase()}`
+                          ]
                         : null;
-                    const info = manual ? onPlot : findSegment(s.workOrder);
+
+                    const info = manual
+                        ? onPlot
+                        : findSegment(s.workOrder);
 
                     return {
                         report_date: form.reportDate,
                         batch_pmcow: lead.no_batch,
                         crew_code: form.crewCode || null,
                         permit_no: s.permitNo || null,
-                        work_order: manual ? Number(onPlot.work_order) : Number(s.workOrder),
-                        area: manual ? s.area.trim() || info?.location || '-' : info?.location || '-',
+                        work_order: manual
+                            ? Number(onPlot.work_order)
+                            : Number(s.workOrder),
+                        area: manual
+                            ? s.area.trim() || info?.location || '-'
+                            : info?.location || '-',
                         spk_no: Number(b.spkNo),
                         work_type: b.workType,
                         work_start: form.workStart || null,
                         work_end: form.workEnd || null,
-                        overtime: weekend, // Sabtu / Minggu = overtime
+                        overtime: weekend,
                         notes: form.notes || null,
                         crew_names: crewNames,
-                        // Visual & Marking Sleeve tidak memakai job (dihitung dari panjang)
                         job: isJobType(b) ? s.job || null : null,
-                        start_joint: s.jointStart === '' ? null : Number(s.jointStart),
-                        end_joint: s.jointEnd === '' ? null : Number(s.jointEnd),
+                        start_joint:
+                            s.jointStart === '' ? null : Number(s.jointStart),
+                        end_joint:
+                            s.jointEnd === '' ? null : Number(s.jointEnd),
                         total_joints: isJobType(b) ? jointsOf(s) : 0,
-                        total_length: Number((Number(s.length) || 0).toFixed(2)),
-                        status: s.status, // Finish / Continue / Revisi
+                        total_length: Number(
+                            (Number(s.length) || 0).toFixed(2),
+                        ),
+                        status: s.status, // Finish / Continue
                     };
                 }),
             );
 
-            const { error } = await supabase.from('field_daily_reports').insert(rows);
+            const { error } = await supabase
+                .from('field_daily_reports')
+                .insert(rows);
 
             if (error) throw error;
 
-            // Muat ulang daftar segment agar segment On Plot yang baru muncul di dropdown
             const { data: freshSegments } = await fetchAllSegments();
-            if (freshSegments) setSegmentList(freshSegments);
+
+            if (freshSegments) {
+                setSegmentList(freshSegments);
+            }
 
             setMessage({
                 type: 'success',
                 text: 'Daily report berhasil disimpan!',
             });
 
-            // Muat ulang saldo tabungan setelah laporan tersimpan
             setSavingsKey((k) => k + 1);
 
-            // Reset form
             setForm((old) => ({
                 ...old,
                 crew: [],
@@ -598,9 +716,11 @@ function FieldDailyReport() {
                 workEnd: '',
                 notes: '',
             }));
+
             setSpkBlocks([blankSpk()]);
         } catch (err) {
             console.error(err);
+
             setMessage({
                 type: 'error',
                 text: `Gagal menyimpan: ${err.message}. Pastikan tabel dan kebijakan RLS sudah dibuat.`,
@@ -613,6 +733,7 @@ function FieldDailyReport() {
     return (
         <div className="field-report-page">
             <Header />
+
             <main className="main field-report-main">
                 <div className="field-page">
                     <div className="field-breadcrumb">
@@ -623,13 +744,21 @@ function FieldDailyReport() {
 
                     <section className="field-heading">
                         <div>
-                            <div className="field-eyebrow">FORM OPERASIONAL HARIAN</div>
+                            <div className="field-eyebrow">
+                                FORM OPERASIONAL HARIAN
+                            </div>
                             <h1>Daily Report Lapangan</h1>
-                            <p>Catat pekerjaan, segment yang dikerjakan, dan crew yang benar-benar bertugas hari ini.</p>
+                            <p>
+                                Catat pekerjaan, segment yang dikerjakan, dan
+                                crew yang benar-benar bertugas hari ini.
+                            </p>
                         </div>
+
                         <div className="field-date-chip">
                             <span>●</span>{' '}
-                            {new Date(`${form.reportDate}T12:00:00`).toLocaleDateString('id-ID', {
+                            {new Date(
+                                `${form.reportDate}T12:00:00`,
+                            ).toLocaleDateString('id-ID', {
                                 weekday: 'long',
                                 day: '2-digit',
                                 month: 'short',
@@ -647,20 +776,27 @@ function FieldDailyReport() {
                                 <em>segment dilaporkan</em>
                             </div>
                         </div>
+
                         <div className="field-summary-card">
                             <span className="field-summary-icon green">✓</span>
                             <div>
                                 <small>Total joint</small>
-                                <strong>{totalJoints.toLocaleString('id-ID')}</strong>
+                                <strong>
+                                    {totalJoints.toLocaleString('id-ID')}
+                                </strong>
                                 <em>joint terinput</em>
                             </div>
                         </div>
+
                         <div className="field-summary-card">
                             <span className="field-summary-icon amber">↗</span>
                             <div>
                                 <small>Total panjang</small>
                                 <strong>
-                                    {totalLength.toLocaleString('id-ID', { maximumFractionDigits: 2 })} <small>m</small>
+                                    {totalLength.toLocaleString('id-ID', {
+                                        maximumFractionDigits: 2,
+                                    })}{' '}
+                                    <small>m</small>
                                 </strong>
                                 <em>akumulasi segment</em>
                             </div>
@@ -668,82 +804,125 @@ function FieldDailyReport() {
                     </div>
 
                     <form onSubmit={submitReport}>
-                        {/* ===== 01 INFORMASI LAPORAN ===== */}
                         <section className="field-panel">
                             <div className="field-panel-heading">
                                 <span className="field-step">01</span>
                                 <div>
                                     <h2>Informasi laporan</h2>
-                                    <p>Informasi dasar kegiatan, penanggung jawab lapangan, dan jam kerja.</p>
+                                    <p>
+                                        Informasi dasar kegiatan, penanggung
+                                        jawab lapangan, dan jam kerja.
+                                    </p>
                                 </div>
                             </div>
+
                             <div className="field-form-grid">
                                 <label>
                                     Tanggal pekerjaan <b>*</b>
                                     <input
                                         type="date"
                                         value={form.reportDate}
-                                        onChange={(e) => update('reportDate', e.target.value)}
+                                        onChange={(e) =>
+                                            update('reportDate', e.target.value)
+                                        }
                                         required
                                     />
                                     {weekend && (
-                                        <small style={{ display: 'block', marginTop: 4 }}>
-                                            Akhir pekan: otomatis terhitung overtime.
+                                        <small
+                                            style={{
+                                                display: 'block',
+                                                marginTop: 4,
+                                            }}
+                                        >
+                                            Akhir pekan: otomatis terhitung
+                                            overtime.
                                         </small>
                                     )}
                                 </label>
+
                                 <label>
                                     Kode crew / tim <b>*</b>
                                     <input
                                         value={form.crewCode}
-                                        onChange={(e) => update('crewCode', e.target.value)}
+                                        onChange={(e) =>
+                                            update('crewCode', e.target.value)
+                                        }
                                         placeholder="Contoh: SCI 02"
                                         required
                                     />
                                 </label>
+
                                 <label>
                                     PMCoW (kepala tim)
-                                    <input value={lead?.employee_name ?? ''} readOnly placeholder="Memuat..." />
+                                    <input
+                                        value={lead?.employee_name ?? ''}
+                                        readOnly
+                                        placeholder="Memuat..."
+                                    />
                                 </label>
+
                                 <label>
                                     Jam mulai
                                     <input
                                         type="time"
                                         value={form.workStart}
-                                        onChange={(e) => update('workStart', e.target.value)}
+                                        onChange={(e) =>
+                                            update('workStart', e.target.value)
+                                        }
                                     />
                                 </label>
+
                                 <label>
                                     Jam selesai
                                     <input
                                         type="time"
                                         value={form.workEnd}
-                                        onChange={(e) => update('workEnd', e.target.value)}
+                                        onChange={(e) =>
+                                            update('workEnd', e.target.value)
+                                        }
                                     />
                                 </label>
                             </div>
                         </section>
 
-                        {/* ===== 02 PENUGASAN CREW ===== */}
                         <section className="field-panel">
                             <div className="field-panel-heading">
                                 <span className="field-step">02</span>
                                 <div>
                                     <h2>Penugasan crew</h2>
-                                    <p>Pilih semua pekerja yang ikut bekerja, termasuk pekerja dari tim lain.</p>
+                                    <p>
+                                        Pilih semua pekerja yang ikut bekerja,
+                                        termasuk pekerja dari tim lain.
+                                    </p>
                                 </div>
-                                <span className="field-count">{form.crew.length} dipilih</span>
+                                <span className="field-count">
+                                    {form.crew.length} dipilih
+                                </span>
                             </div>
+
                             <div className="field-form-grid">
                                 <label>
                                     Jumlah crew yang ditugaskan <b>*</b>
                                     <select
-                                        value={form.crew.length === 0 ? '' : form.crew.length}
-                                        onChange={(e) => updateCrewCount(e.target.value)}
+                                        value={
+                                            form.crew.length === 0
+                                                ? ''
+                                                : form.crew.length
+                                        }
+                                        onChange={(e) =>
+                                            updateCrewCount(e.target.value)
+                                        }
                                         required
                                     >
-                                        <option value="">Pilih jumlah crew</option>
-                                        {Array.from({ length: assistantOptions.length }, (_, i) => i + 1).map((n) => (
+                                        <option value="">
+                                            Pilih jumlah crew
+                                        </option>
+                                        {Array.from(
+                                            {
+                                                length: assistantOptions.length,
+                                            },
+                                            (_, i) => i + 1,
+                                        ).map((n) => (
                                             <option key={n} value={n}>
                                                 {n} orang
                                             </option>
@@ -751,6 +930,7 @@ function FieldDailyReport() {
                                     </select>
                                 </label>
                             </div>
+
                             <div
                                 className="field-crew-list"
                                 style={{
@@ -765,47 +945,72 @@ function FieldDailyReport() {
                                         key={index}
                                         style={{
                                             display: 'grid',
-                                            gridTemplateColumns: '40px minmax(130px, 0.8fr) minmax(280px, 1.6fr)',
+                                            gridTemplateColumns:
+                                                '40px minmax(130px, 0.8fr) minmax(280px, 1.6fr)',
                                             alignItems: 'center',
                                             gap: 14,
                                             width: '100%',
                                         }}
                                     >
-                                        <span className="field-avatar">{String(index + 1).padStart(2, '0')}</span>
+                                        <span className="field-avatar">
+                                            {String(index + 1).padStart(2, '0')}
+                                        </span>
+
                                         <span className="field-crew-name">
                                             Crew {index + 1}
-                                            <small>Pilih nama pekerja yang ditugaskan</small>
+                                            <small>
+                                                Pilih nama pekerja yang
+                                                ditugaskan
+                                            </small>
                                         </span>
-                                        <div style={{ width: '100%', minWidth: 0 }}>
+
+                                        <div
+                                            style={{
+                                                width: '100%',
+                                                minWidth: 0,
+                                            }}
+                                        >
                                             <SearchableSelect
-                                            ariaLabel={`Nama crew ${index + 1}`}
-                                            value={member}
-                                            onChange={(value) => updateCrewMember(index, value)}
-                                            placeholder="Cari / pilih pekerja"
-                                            required
-                                            options={assistantOptions.map((emp) => ({
-                                                value: emp.no_batch,
-                                                label: `${emp.employee_name}${emp.employee_position === 'PMCOW' ? ' (PMCoW, asisten)' : ''}`,
-                                                disabled: form.crew.includes(emp.no_batch) && member !== emp.no_batch,
-                                            }))}
+                                                ariaLabel={`Nama crew ${index + 1}`}
+                                                value={member}
+                                                onChange={(value) =>
+                                                    updateCrewMember(index, value)
+                                                }
+                                                placeholder="Cari / pilih pekerja"
+                                                required
+                                                options={assistantOptions.map(
+                                                    (emp) => ({
+                                                        value: emp.no_batch,
+                                                        label: `${emp.employee_name}${emp.employee_position === 'PMCOW' ? ' (PMCoW, asisten)' : ''}`,
+                                                        disabled:
+                                                            form.crew.includes(
+                                                                emp.no_batch,
+                                                            ) &&
+                                                            member !== emp.no_batch,
+                                                    }),
+                                                )}
                                             />
                                         </div>
                                     </label>
                                 ))}
                             </div>
+
                             <p className="field-hint">
-                                Crew dipilih dari karyawan dengan posisi CREW atau PMCOW di tabel employees. Nama crew yang dipilih
-                                akan disimpan bersama daily report.
+                                Crew dipilih dari karyawan dengan posisi CREW
+                                atau PMCOW di tabel employees. Nama crew yang
+                                dipilih akan disimpan bersama daily report.
                             </p>
                         </section>
 
-                        {/* ===== 03 SPK DAN HASIL PEKERJAAN ===== */}
                         <section className="field-panel">
                             <div className="field-panel-heading">
                                 <span className="field-step">03</span>
                                 <div>
                                     <h2>SPK dan hasil pekerjaan</h2>
-                                    <p>Satu laporan dapat mencatat beberapa SPK, dan tiap SPK beberapa segment.</p>
+                                    <p>
+                                        Satu laporan dapat mencatat beberapa
+                                        SPK, dan tiap SPK beberapa segment.
+                                    </p>
                                 </div>
                             </div>
 
@@ -820,7 +1025,14 @@ function FieldDailyReport() {
                                     lineHeight: 1.6,
                                 }}
                             >
-                                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+                                <div
+                                    style={{
+                                        display: 'flex',
+                                        justifyContent: 'space-between',
+                                        gap: 12,
+                                        flexWrap: 'wrap',
+                                    }}
+                                >
                                     <strong>Tabungan Job (kolom tabungan)</strong>
                                     <strong>
                                         Sisa tabungan:{' '}
@@ -829,35 +1041,77 @@ function FieldDailyReport() {
                                             : `${savings.balanceBefore.toLocaleString('id-ID', { maximumFractionDigits: 2 })} job`}
                                     </strong>
                                 </div>
-                                <small style={{ display: 'block', marginTop: 4 }}>
-                                    Kolom ini terisi jika total job UTM / On Plot dalam sehari lebih dari 90 (kelebihannya
-                                    disimpan). Saat job harian kurang dari 90, tabungan otomatis dipakai sampai 90 job. Saldo di atas adalah sisa tabungan
-                                    sebelum tanggal laporan ini.
+
+                                <small
+                                    style={{
+                                        display: 'block',
+                                        marginTop: 4,
+                                    }}
+                                >
+                                    Kolom ini terisi jika total job UTM / On
+                                    Plot dalam sehari lebih dari 90
+                                    (kelebihannya disimpan). Saat job harian
+                                    kurang dari 90, tabungan otomatis dipakai
+                                    sampai 90 job. Saldo di atas adalah sisa
+                                    tabungan sebelum tanggal laporan ini.
                                 </small>
+
                                 {savings.error && (
-                                    <small style={{ display: 'block', marginTop: 4, color: '#b91c1c' }}>
+                                    <small
+                                        style={{
+                                            display: 'block',
+                                            marginTop: 4,
+                                            color: '#b91c1c',
+                                        }}
+                                    >
                                         {savings.error}
                                     </small>
                                 )}
+
                                 {savingsPreview.dayJobs > 0 && (
-                                    <small style={{ display: 'block', marginTop: 6 }}>
-                                        <strong>Jika laporan ini disimpan:</strong> total job hari ini{' '}
-                                        {savingsPreview.dayJobs.toLocaleString('id-ID')}, dihitung{' '}
-                                        {savingsPreview.effectiveJobs.toLocaleString('id-ID')} job
+                                    <small
+                                        style={{
+                                            display: 'block',
+                                            marginTop: 6,
+                                        }}
+                                    >
+                                        <strong>
+                                            Jika laporan ini disimpan:
+                                        </strong>{' '}
+                                        total job hari ini{' '}
+                                        {savingsPreview.dayJobs.toLocaleString(
+                                            'id-ID',
+                                        )}
+                                        , dihitung{' '}
+                                        {savingsPreview.effectiveJobs.toLocaleString(
+                                            'id-ID',
+                                        )}{' '}
+                                        job
                                         {savingsPreview.earned > 0 &&
                                             `, tabungan masuk +${savingsPreview.earned.toLocaleString('id-ID')}`}
                                         {savingsPreview.used > 0 &&
                                             `, tabungan terpakai -${savingsPreview.used.toLocaleString('id-ID')}`}
                                         {' → sisa tabungan '}
-                                        <strong>{savingsPreview.after.toLocaleString('id-ID')} job</strong>.
+                                        <strong>
+                                            {savingsPreview.after.toLocaleString(
+                                                'id-ID',
+                                            )}{' '}
+                                            job
+                                        </strong>
+                                        .
                                     </small>
                                 )}
                             </div>
 
                             {spkBlocks.map((block, i) => {
                                 const segmentOptions = block.spkNo
-                                    ? segmentList.filter((s) => String(s.spk_number) === String(block.spkNo))
+                                    ? segmentList.filter(
+                                          (s) =>
+                                              String(s.spk_number) ===
+                                              String(block.spkNo),
+                                      )
                                     : [];
+
                                 const manual = isManual(block);
                                 const visual = isVisual(block);
                                 const marking = isMarking(block);
@@ -877,8 +1131,15 @@ function FieldDailyReport() {
                                         {spkBlocks.length > 1 && (
                                             <div className="field-segment-card-head">
                                                 <strong>
-                                                    <span>{String(i + 1).padStart(2, '0')}</span> SPK
+                                                    <span>
+                                                        {String(i + 1).padStart(
+                                                            2,
+                                                            '0',
+                                                        )}
+                                                    </span>{' '}
+                                                    SPK
                                                 </strong>
+
                                                 <button
                                                     type="button"
                                                     className="field-remove"
@@ -895,49 +1156,83 @@ function FieldDailyReport() {
                                                 Nomor SPK <b>*</b>
                                                 <SearchableSelect
                                                     value={block.spkNo}
-                                                    onChange={(value) => changeSpk(i, value)}
+                                                    onChange={(value) =>
+                                                        changeSpk(i, value)
+                                                    }
                                                     placeholder="Cari / pilih Nomor SPK"
                                                     required
-                                                    options={spkList.map((spk) => ({
-                                                        value: String(spk.spk_number),
-                                                        label: String(spk.spk_number),
-                                                    }))}
+                                                    options={spkList.map(
+                                                        (spk) => ({
+                                                            value: String(
+                                                                spk.spk_number,
+                                                            ),
+                                                            label: String(
+                                                                spk.spk_number,
+                                                            ),
+                                                        }),
+                                                    )}
                                                 />
                                             </label>
+
                                             <label>
                                                 Jenis pekerjaan <b>*</b>
                                                 <select
                                                     value={block.workType}
-                                                    onChange={(e) => changeWorkType(i, e.target.value)}
+                                                    onChange={(e) =>
+                                                        changeWorkType(
+                                                            i,
+                                                            e.target.value,
+                                                        )
+                                                    }
                                                 >
                                                     {WORK_TYPES.map((t) => (
-                                                        <option key={t} value={t}>
+                                                        <option
+                                                            key={t}
+                                                            value={t}
+                                                        >
                                                             {t}
                                                         </option>
                                                     ))}
                                                 </select>
+
                                                 {jobType && (
                                                     <small>
-                                                        Dihitung per JOB: tanpa minimal, maksimal 90
-                                                        job per hari. Kelebihan di atas 90 masuk tabungan.
+                                                        Dihitung per JOB: tanpa
+                                                        minimal, maksimal 90
+                                                        job per hari. Kelebihan
+                                                        di atas 90 masuk
+                                                        tabungan.
                                                     </small>
                                                 )}
+
                                                 {visual && (
                                                     <small>
-                                                        Dihitung per km (50 m = 1 km, pecahan dibulatkan ke atas),
-                                                        tanpa target harian.
+                                                        Dihitung per km (50 m =
+                                                        1 km, pecahan dibulatkan
+                                                        ke atas), tanpa target
+                                                        harian.
                                                     </small>
                                                 )}
+
                                                 {marking && (
                                                     <small>
-                                                        Dihitung per pairs: total panjang pipa ÷ 1,2 m, dibulatkan ke
-                                                        atas. Jumlah pairs langsung menjadi poin, tanpa minimal dan tanpa batas.
+                                                        Dihitung per pairs:
+                                                        total panjang pipa ÷
+                                                        1,2 m, dibulatkan ke
+                                                        atas. Jumlah pairs
+                                                        langsung menjadi poin,
+                                                        tanpa minimal dan tanpa
+                                                        batas.
                                                     </small>
                                                 )}
+
                                                 {manual && (
                                                     <small>
-                                                        On Plot: pilih SPK, nama segment diisi manual dan otomatis
-                                                        disimpan sebagai segment baru pada SPK tersebut.
+                                                        On Plot: pilih SPK, nama
+                                                        segment diisi manual
+                                                        dan otomatis disimpan
+                                                        sebagai segment baru
+                                                        pada SPK tersebut.
                                                     </small>
                                                 )}
                                             </label>
@@ -945,12 +1240,19 @@ function FieldDailyReport() {
 
                                         <div
                                             className="field-segment-title"
-                                            style={{ position: 'relative', zIndex: 4 }}
+                                            style={{
+                                                position: 'relative',
+                                                zIndex: 4,
+                                            }}
                                         >
                                             <div>
                                                 <strong>Detail segment</strong>
-                                                <small>Masukkan data hasil untuk setiap segment.</small>
+                                                <small>
+                                                    Masukkan data hasil untuk
+                                                    setiap segment.
+                                                </small>
                                             </div>
+
                                             <button
                                                 type="button"
                                                 className="field-button-secondary"
@@ -966,45 +1268,91 @@ function FieldDailyReport() {
                                         </div>
 
                                         {block.segments.map((segment, j) => {
-                                            const info = manual ? null : findSegment(segment.workOrder);
+                                            const info = manual
+                                                ? null
+                                                : findSegment(
+                                                      segment.workOrder,
+                                                  );
 
                                             return (
-                                                <div className="field-segment-card" key={j}>
+                                                <div
+                                                    className="field-segment-card"
+                                                    key={j}
+                                                >
                                                     <div className="field-segment-card-head">
                                                         <strong>
-                                                            <span>{String(j + 1).padStart(2, '0')}</span> Segment pekerjaan
+                                                            <span>
+                                                                {String(
+                                                                    j + 1,
+                                                                ).padStart(
+                                                                    2,
+                                                                    '0',
+                                                                )}
+                                                            </span>{' '}
+                                                            Segment pekerjaan
                                                         </strong>
-                                                        {block.segments.length > 1 && (
+
+                                                        {block.segments.length >
+                                                            1 && (
                                                             <button
                                                                 type="button"
                                                                 className="field-remove"
-                                                                style={clickableStyle}
-                                                                onClick={() => removeSegment(i, j)}
+                                                                style={
+                                                                    clickableStyle
+                                                                }
+                                                                onClick={() =>
+                                                                    removeSegment(
+                                                                        i,
+                                                                        j,
+                                                                    )
+                                                                }
                                                             >
                                                                 Hapus
                                                             </button>
                                                         )}
                                                     </div>
+
                                                     <div className="field-form-grid">
                                                         <label className="span-2">
                                                             {manual
                                                                 ? 'Nama segment (isi manual)'
                                                                 : 'Kode segment / line number'}{' '}
                                                             <b>*</b>
+
                                                             {manual ? (
                                                                 <input
-                                                                    value={segment.segmentName}
-                                                                    onChange={(e) =>
-                                                                        updateSegment(i, j, 'segmentName', e.target.value)
+                                                                    value={
+                                                                        segment.segmentName
+                                                                    }
+                                                                    onChange={(
+                                                                        e,
+                                                                    ) =>
+                                                                        updateSegment(
+                                                                            i,
+                                                                            j,
+                                                                            'segmentName',
+                                                                            e
+                                                                                .target
+                                                                                .value,
+                                                                        )
                                                                     }
                                                                     placeholder="Contoh: Line 12 area tank"
                                                                     required
                                                                 />
                                                             ) : (
                                                                 <SearchableSelect
-                                                                    value={segment.workOrder}
-                                                                    onChange={(value) =>
-                                                                        updateSegment(i, j, 'workOrder', value)
+                                                                    value={
+                                                                        segment.workOrder
+                                                                    }
+                                                                    onChange={(
+                                                                        value,
+                                                                    ) =>
+                                                                        updateSegment(
+                                                                            i,
+                                                                            j,
+                                                                            'workOrder',
+                                                                            value,
+                                                                        )
                                                                     }
                                                                     placeholder={
                                                                         block.spkNo
@@ -1012,16 +1360,32 @@ function FieldDailyReport() {
                                                                             : 'Pilih nomor SPK dulu'
                                                                     }
                                                                     required
-                                                                    disabled={!block.spkNo}
-                                                                    options={segmentOptions.map((s) => ({
-                                                                        value: String(s.work_order),
-                                                                        label: `${s.no_segment}. ${s.segment_desc}`,
-                                                                        disabled: block.segments.some(
-                                                                            (x, k) =>
-                                                                                k !== j &&
-                                                                                String(x.workOrder) === String(s.work_order),
-                                                                        ),
-                                                                    }))}
+                                                                    disabled={
+                                                                        !block.spkNo
+                                                                    }
+                                                                    options={segmentOptions.map(
+                                                                        (s) => ({
+                                                                            value: String(
+                                                                                s.work_order,
+                                                                            ),
+                                                                            label: `${s.no_segment}. ${s.segment_desc}`,
+                                                                            disabled:
+                                                                                block.segments.some(
+                                                                                    (
+                                                                                        x,
+                                                                                        k,
+                                                                                    ) =>
+                                                                                        k !==
+                                                                                            j &&
+                                                                                        String(
+                                                                                            x.workOrder,
+                                                                                        ) ===
+                                                                                            String(
+                                                                                                s.work_order,
+                                                                                            ),
+                                                                                ),
+                                                                        }),
+                                                                    )}
                                                                 />
                                                             )}
                                                         </label>
@@ -1030,7 +1394,10 @@ function FieldDailyReport() {
                                                             <label>
                                                                 Nomor WO
                                                                 <input
-                                                                    value={info?.work_order ?? ''}
+                                                                    value={
+                                                                        info?.work_order ??
+                                                                        ''
+                                                                    }
                                                                     readOnly
                                                                     placeholder="Otomatis dari segment"
                                                                 />
@@ -1041,15 +1408,29 @@ function FieldDailyReport() {
                                                             Area pekerjaan
                                                             {manual ? (
                                                                 <input
-                                                                    value={segment.area}
-                                                                    onChange={(e) =>
-                                                                        updateSegment(i, j, 'area', e.target.value)
+                                                                    value={
+                                                                        segment.area
+                                                                    }
+                                                                    onChange={(
+                                                                        e,
+                                                                    ) =>
+                                                                        updateSegment(
+                                                                            i,
+                                                                            j,
+                                                                            'area',
+                                                                            e
+                                                                                .target
+                                                                                .value,
+                                                                        )
                                                                     }
                                                                     placeholder="Isi area"
                                                                 />
                                                             ) : (
                                                                 <input
-                                                                    value={info?.location ?? ''}
+                                                                    value={
+                                                                        info?.location ??
+                                                                        ''
+                                                                    }
                                                                     readOnly
                                                                     placeholder="Otomatis dari segment"
                                                                 />
@@ -1059,9 +1440,17 @@ function FieldDailyReport() {
                                                         <label>
                                                             Nomor permit
                                                             <input
-                                                                value={segment.permitNo}
+                                                                value={
+                                                                    segment.permitNo
+                                                                }
                                                                 onChange={(e) =>
-                                                                    updateSegment(i, j, 'permitNo', e.target.value)
+                                                                    updateSegment(
+                                                                        i,
+                                                                        j,
+                                                                        'permitNo',
+                                                                        e.target
+                                                                            .value,
+                                                                    )
                                                                 }
                                                                 placeholder="Nomor permit"
                                                             />
@@ -1069,100 +1458,209 @@ function FieldDailyReport() {
 
                                                         {jobType && (
                                                             <label>
-                                                                Job (untuk perhitungan poin UTM / On Plot)
+                                                                Job (untuk
+                                                                perhitungan poin
+                                                                UTM / On Plot)
                                                                 <input
-                                                                    value={segment.job}
-                                                                    onChange={(e) =>
-                                                                        updateSegment(i, j, 'job', e.target.value)
+                                                                    value={
+                                                                        segment.job
+                                                                    }
+                                                                    onChange={(
+                                                                        e,
+                                                                    ) =>
+                                                                        updateSegment(
+                                                                            i,
+                                                                            j,
+                                                                            'job',
+                                                                            e
+                                                                                .target
+                                                                                .value,
+                                                                        )
                                                                     }
                                                                     placeholder="Contoh: 51"
                                                                 />
                                                                 <small>
-                                                                    Total job harian lebih dari 90 otomatis masuk
-                                                                    Tabungan Job.
+                                                                    Total job
+                                                                    harian lebih
+                                                                    dari 90
+                                                                    otomatis
+                                                                    masuk
+                                                                    Tabungan
+                                                                    Job.
                                                                 </small>
                                                             </label>
                                                         )}
 
                                                         <label>
-                                                            Status pekerjaan <b>*</b>
+                                                            Status pekerjaan{' '}
+                                                            <b>*</b>
                                                             <select
-                                                                value={segment.status}
+                                                                value={
+                                                                    segment.status
+                                                                }
                                                                 onChange={(e) =>
-                                                                    updateSegment(i, j, 'status', e.target.value)
+                                                                    updateSegment(
+                                                                        i,
+                                                                        j,
+                                                                        'status',
+                                                                        e.target
+                                                                            .value,
+                                                                    )
                                                                 }
                                                                 required
                                                             >
-                                                                <option value="">Pilih status</option>
-                                                                {STATUS_LIST.map((s) => (
-                                                                    <option key={s} value={s}>
-                                                                        {s}
-                                                                    </option>
-                                                                ))}
+                                                                <option value="">
+                                                                    Pilih status
+                                                                </option>
+
+                                                                {STATUS_LIST.map(
+                                                                    (s) => (
+                                                                        <option
+                                                                            key={
+                                                                                s
+                                                                            }
+                                                                            value={
+                                                                                s
+                                                                            }
+                                                                        >
+                                                                            {s}
+                                                                        </option>
+                                                                    ),
+                                                                )}
                                                             </select>
                                                         </label>
 
                                                         {!marking && (
                                                             <>
                                                                 <label>
-                                                                    Joint awal {jobType && <b>*</b>}
+                                                                    Joint awal{' '}
+                                                                    {jobType && (
+                                                                        <b>*</b>
+                                                                    )}
                                                                     <input
                                                                         type="number"
                                                                         min="0"
-                                                                        value={segment.jointStart}
-                                                                        onChange={(e) =>
-                                                                            updateSegment(i, j, 'jointStart', e.target.value)
+                                                                        value={
+                                                                            segment.jointStart
+                                                                        }
+                                                                        onChange={(
+                                                                            e,
+                                                                        ) =>
+                                                                            updateSegment(
+                                                                                i,
+                                                                                j,
+                                                                                'jointStart',
+                                                                                e
+                                                                                    .target
+                                                                                    .value,
+                                                                            )
                                                                         }
                                                                         placeholder="1"
-                                                                        required={jobType}
+                                                                        required={
+                                                                            jobType
+                                                                        }
                                                                     />
                                                                 </label>
+
                                                                 <label>
-                                                                    Joint akhir {jobType && <b>*</b>}
+                                                                    Joint akhir{' '}
+                                                                    {jobType && (
+                                                                        <b>*</b>
+                                                                    )}
                                                                     <input
                                                                         type="number"
                                                                         min="0"
-                                                                        value={segment.jointEnd}
-                                                                        onChange={(e) =>
-                                                                            updateSegment(i, j, 'jointEnd', e.target.value)
+                                                                        value={
+                                                                            segment.jointEnd
+                                                                        }
+                                                                        onChange={(
+                                                                            e,
+                                                                        ) =>
+                                                                            updateSegment(
+                                                                                i,
+                                                                                j,
+                                                                                'jointEnd',
+                                                                                e
+                                                                                    .target
+                                                                                    .value,
+                                                                            )
                                                                         }
                                                                         placeholder="47"
-                                                                        required={jobType}
+                                                                        required={
+                                                                            jobType
+                                                                        }
                                                                     />
                                                                 </label>
                                                             </>
                                                         )}
+
                                                         <label>
-                                                            {marking ? 'Total panjang pipa (meter)' : 'Panjang (meter)'} {lengthRequired && <b>*</b>}
+                                                            {marking
+                                                                ? 'Total panjang pipa (meter)'
+                                                                : 'Panjang (meter)'}{' '}
+                                                            {lengthRequired && (
+                                                                <b>*</b>
+                                                            )}
+
                                                             <input
                                                                 type="number"
                                                                 min="0"
                                                                 step="0.01"
-                                                                value={segment.length}
+                                                                value={
+                                                                    segment.length
+                                                                }
                                                                 onChange={(e) =>
-                                                                    updateSegment(i, j, 'length', e.target.value)
+                                                                    updateSegment(
+                                                                        i,
+                                                                        j,
+                                                                        'length',
+                                                                        e.target
+                                                                            .value,
+                                                                    )
                                                                 }
                                                                 placeholder="0.00"
-                                                                required={lengthRequired}
+                                                                required={
+                                                                    lengthRequired
+                                                                }
                                                             />
+
                                                             {visual && (
                                                                 <small>
-                                                                    Nilai visual = panjang ÷ 50 m, dibulatkan ke atas ={' '}
-                                                                    <strong>{meterToVisualKm(segment.length)} km</strong>
+                                                                    Nilai visual
+                                                                    = panjang ÷
+                                                                    50 m,
+                                                                    dibulatkan
+                                                                    ke atas ={' '}
+                                                                    <strong>
+                                                                        {meterToVisualKm(
+                                                                            segment.length,
+                                                                        )}{' '}
+                                                                        km
+                                                                    </strong>
                                                                 </small>
                                                             )}
                                                         </label>
+
                                                         {marking && (
                                                             <label>
-                                                                Pairs (hasil perhitungan otomatis)
+                                                                Pairs (hasil
+                                                                perhitungan
+                                                                otomatis)
                                                                 <input
-                                                                    value={meterToMarkingPairs(segment.length)}
+                                                                    value={meterToMarkingPairs(
+                                                                        segment.length,
+                                                                    )}
                                                                     readOnly
                                                                     placeholder="Otomatis dari panjang"
                                                                 />
                                                                 <small>
-                                                                    Panjang pipa ÷ 1,2 m, dibulatkan ke atas. Jumlah pairs
-                                                                    langsung menjadi poin.
+                                                                    Panjang pipa
+                                                                    ÷ 1,2 m,
+                                                                    dibulatkan
+                                                                    ke atas.
+                                                                    Jumlah pairs
+                                                                    langsung
+                                                                    menjadi poin.
                                                                 </small>
                                                             </label>
                                                         )}
@@ -1170,12 +1668,23 @@ function FieldDailyReport() {
                                                 </div>
                                             );
                                         })}
+
                                         {marking && (
                                             <div className="field-total-row">
-                                                <span>Total pairs marking (hasil perhitungan otomatis)</span>
+                                                <span>
+                                                    Total pairs marking (hasil
+                                                    perhitungan otomatis)
+                                                </span>
                                                 <strong>
                                                     {meterToMarkingPairs(
-                                                        block.segments.reduce((sum, x) => sum + (Number(x.length) || 0), 0),
+                                                        block.segments.reduce(
+                                                            (sum, x) =>
+                                                                sum +
+                                                                (Number(
+                                                                    x.length,
+                                                                ) || 0),
+                                                            0,
+                                                        ),
                                                     ).toLocaleString('id-ID')}{' '}
                                                     pairs
                                                 </strong>
@@ -1185,7 +1694,11 @@ function FieldDailyReport() {
                                 );
                             })}
 
-                            <button type="button" className="field-button-secondary" onClick={addSpk}>
+                            <button
+                                type="button"
+                                className="field-button-secondary"
+                                onClick={addSpk}
+                            >
                                 ＋ Tambah SPK
                             </button>
 
@@ -1193,28 +1706,39 @@ function FieldDailyReport() {
                                 <span>Rekap hasil pekerjaan</span>
                                 <strong>
                                     {totalJobs} job ·{' '}
-                                    {totalVisualKm.toLocaleString('id-ID', { maximumFractionDigits: 2 })} km visual ·{' '}
-                                    {totalMarkingPairs.toLocaleString('id-ID')} pairs marking (otomatis, = {totalMarkingPairs.toLocaleString('id-ID')} poin)
+                                    {totalVisualKm.toLocaleString('id-ID', {
+                                        maximumFractionDigits: 2,
+                                    })}{' '}
+                                    km visual ·{' '}
+                                    {totalMarkingPairs.toLocaleString('id-ID')}{' '}
+                                    pairs marking (otomatis, ={' '}
+                                    {totalMarkingPairs.toLocaleString('id-ID')}{' '}
+                                    poin)
                                 </strong>
                             </div>
                         </section>
 
-                        {/* ===== 04 CATATAN ===== */}
                         <section className="field-panel">
                             <div className="field-panel-heading">
                                 <span className="field-step">04</span>
                                 <div>
                                     <h2>Catatan</h2>
-                                    <p>Informasi tambahan atau kendala untuk supervisor.</p>
+                                    <p>
+                                        Informasi tambahan atau kendala untuk
+                                        supervisor.
+                                    </p>
                                 </div>
                             </div>
+
                             <div className="field-form-grid">
                                 <label className="span-2">
                                     Catatan / kendala
                                     <textarea
                                         rows="4"
                                         value={form.notes}
-                                        onChange={(e) => update('notes', e.target.value)}
+                                        onChange={(e) =>
+                                            update('notes', e.target.value)
+                                        }
                                         placeholder="Contoh: kendala akses area, pekerjaan tertunda, atau catatan penting lainnya."
                                     />
                                 </label>
@@ -1222,7 +1746,10 @@ function FieldDailyReport() {
                         </section>
 
                         {message && (
-                            <div className={`field-message ${message.type}`} role="status">
+                            <div
+                                className={`field-message ${message.type}`}
+                                role="status"
+                            >
                                 {message.text}
                             </div>
                         )}
@@ -1230,13 +1757,29 @@ function FieldDailyReport() {
                         <div className="field-submit-bar">
                             <div>
                                 <strong>Periksa data sebelum dikirim</strong>
-                                <small>Setiap segment dicatat dengan status pekerjaannya: Finish, Continue, atau Revisi.</small>
+                                <small>
+                                    Setiap segment dicatat dengan status
+                                    pekerjaannya: Finish atau Continue.
+                                </small>
                             </div>
+
                             <div className="field-actions">
-                                <button type="submit" className="field-submit" disabled={saving}>
-                                    {saving ? 'Menyimpan…' : 'Kirim Daily Report'} <span>→</span>
+                                <button
+                                    type="submit"
+                                    className="field-submit"
+                                    disabled={saving}
+                                >
+                                    {saving
+                                        ? 'Menyimpan…'
+                                        : 'Kirim Daily Report'}{' '}
+                                    <span>→</span>
                                 </button>
-                                <button type="button" className="df-btn-logout" onClick={handleLogout}>
+
+                                <button
+                                    type="button"
+                                    className="df-btn-logout"
+                                    onClick={handleLogout}
+                                >
                                     Logout
                                 </button>
                             </div>
@@ -1244,6 +1787,7 @@ function FieldDailyReport() {
                     </form>
                 </div>
             </main>
+
             <Footer />
         </div>
     );

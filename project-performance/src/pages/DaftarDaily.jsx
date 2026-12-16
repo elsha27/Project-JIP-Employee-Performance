@@ -4,7 +4,6 @@ import { useNavigate } from "react-router-dom";
 import Header from "../components/header";
 import Footer from "../components/footer";
 import { supabase } from "../lib/supabase";
-import FieldDailyReportImport from "./Field/FieldDailyReportImport";
 import "../../public/assets/css/main.css";
 
 const FORM_BY_POSITION = {
@@ -658,9 +657,6 @@ function DaftarDaily() {
   const [error, setError] = useState("");
   const [position, setPosition] = useState("");
 
-  // STATE MODAL IMPORT
-  const [modalImport, setModalImport] = useState(false);
-
   // ===================================================
   // AMBIL DATA SUPABASE
   // ===================================================
@@ -821,15 +817,6 @@ function DaftarDaily() {
     });
   };
 
-  // ===================================================
-  // IMPORT BERHASIL
-  // ===================================================
-
-  const handleImportSuccess = async () => {
-    await loadData();
-    setModalImport(false);
-  };
-
   const isAdmin = tab === "admin";
   const formTarget = FORM_BY_POSITION[position];
 
@@ -850,21 +837,10 @@ function DaftarDaily() {
           </div>
 
           <section className="df-card">
-            {/* TOMBOL INPUT, IMPORT EXCEL, DAN LOGOUT */}
+            {/* TOMBOL INPUT DAILY DAN LOGOUT */}
 
             <div className="dl-top">
               <div className="dl-top-actions">
-                {/* TOMBOL IMPORT EXCEL */}
-                <button
-                  type="button"
-                  className="df-btn-outline"
-                  onClick={() => setModalImport(true)}
-                >
-                  <i className="bi bi-file-earmark-excel"></i>
-                  Import Excel Daily
-                </button>
-
-                {/* TOMBOL INPUT DAILY */}
                 {formTarget && (
                   <button
                     type="button"
@@ -876,7 +852,6 @@ function DaftarDaily() {
                 )}
               </div>
 
-              {/* LOGOUT */}
               <button
                 type="button"
                 className="df-btn-logout"
@@ -944,50 +919,6 @@ function DaftarDaily() {
       </main>
 
       <Footer />
-
-      {/* =================================================
-          MODAL IMPORT EXCEL DAILY
-      ================================================= */}
-
-      {modalImport && (
-        <div
-          className="dl-modal-backdrop"
-          onMouseDown={(e) => {
-            if (e.target === e.currentTarget) {
-              setModalImport(false);
-            }
-          }}
-        >
-          <div
-            className="dl-modal"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="dl-modal-title"
-          >
-            <div className="dl-modal-header">
-              <h3 id="dl-modal-title">
-                Import Daily Report Lapangan
-              </h3>
-
-              <button
-                type="button"
-                className="dl-modal-close"
-                onClick={() => setModalImport(false)}
-                aria-label="Tutup modal"
-              >
-                ×
-              </button>
-            </div>
-
-            <div className="dl-modal-body">
-              <FieldDailyReportImport
-                onClose={() => setModalImport(false)}
-                onImported={handleImportSuccess}
-              />
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* CSS */}
 
@@ -1139,96 +1070,6 @@ function DaftarDaily() {
           padding: 24px 0;
           text-align: center;
           color: #5b6573;
-        }
-
-        /* MODAL IMPORT */
-
-        .dl-modal-backdrop {
-          position: fixed;
-          inset: 0;
-          z-index: 9999;
-          background: rgba(15, 23, 42, 0.60);
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          padding: 20px;
-        }
-
-        .dl-modal {
-          width: 100%;
-          max-width: 850px;
-          max-height: 90vh;
-          overflow-y: auto;
-          background: #fff;
-          border-radius: 14px;
-          box-shadow: 0 20px 50px rgba(0, 0, 0, 0.20);
-          animation: dlModalShow 0.2s ease-out;
-        }
-
-        .dl-modal-header {
-          position: sticky;
-          top: 0;
-          z-index: 2;
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          padding: 16px 22px;
-          background: #fff;
-          border-bottom: 1px solid #e5e7eb;
-        }
-
-        .dl-modal-header h3 {
-          margin: 0;
-          font-size: 18px;
-          font-weight: 600;
-          color: #1e293b;
-        }
-
-        .dl-modal-close {
-          border: none;
-          background: transparent;
-          font-size: 28px;
-          line-height: 1;
-          cursor: pointer;
-          color: #64748b;
-          padding: 0 4px;
-        }
-
-        .dl-modal-close:hover {
-          color: #dc2626;
-        }
-
-        .dl-modal-body {
-          padding: 20px;
-        }
-
-        @keyframes dlModalShow {
-          from {
-            opacity: 0;
-            transform: translateY(10px);
-          }
-          to {
-            opacity: 1;
-            transform: translateY(0);
-          }
-        }
-
-        @media (max-width: 600px) {
-          .dl-modal-backdrop {
-            padding: 10px;
-          }
-
-          .dl-modal {
-            max-height: 95vh;
-          }
-
-          .dl-modal-body {
-            padding: 12px;
-          }
-
-          .dl-modal-header {
-            padding: 14px 16px;
-          }
         }
       `}</style>
 
