@@ -20,6 +20,8 @@ const emptySegment = () => ({
   jointSampai: "",
   progress: "",
   catatan: "",
+  jumlahSpot: "", // khusus segment marking sleeve
+  spots: [], // nama/nomor tiap spot (panjangnya = jumlahSpot)
   kendala: "tidak", // "ya" | "tidak" -> kendala dari lapangan
   kendalaKet: "",
 });
@@ -436,6 +438,27 @@ function FormDailyOffice() {
     Boolean(spkId && segmentId) &&
     fieldMarking[fieldKey(spkId, segmentId)] === true;
 
+  // segment marking sleeve (semua peran): memunculkan input spot
+  const isMarkingSegment = (spkId, segmentId) =>
+    Boolean(spkId && segmentId) && fieldMarking[fieldKey(spkId, segmentId)] === true;
+
+  // ubah jumlah spot -> kolom input spot menyesuaikan
+  const setJumlahSpot = (i, j, rawValue) => {
+    const n = rawValue === "" ? "" : Math.max(0, Math.min(50, Math.floor(Number(rawValue)) || 0));
+    const current = spkBlocks[i].segments[j].spots ?? [];
+    const count = n === "" ? 0 : n;
+    patchSegment(i, j, {
+      jumlahSpot: n === "" ? "" : String(n),
+      spots: Array.from({ length: count }, (_, k) => current[k] ?? ""),
+    });
+  };
+
+  const setSpotName = (i, j, k, value) => {
+    const current = [...(spkBlocks[i].segments[j].spots ?? [])];
+    current[k] = value;
+    patchSegment(i, j, { spots: current });
+  };
+
   // tanggal close SPK
   const closeDateOf = (spkId) => {
     const row = spkList.find((x) => String(x.spk_number) === String(spkId));
@@ -514,6 +537,8 @@ function FormDailyOffice() {
       const marking = value ? isMarkingSleeve(spkId, value) : false;
       patchSegment(i, j, {
         segmentId: value,
+        jumlahSpot: "",
+        spots: [],
         jointDari: max && !marking ? "1" : "",
         jointSampai: max && !marking ? String(max) : "",
         // kalau segment baru belum Finish di lapangan, status Finish dikosongkan
@@ -578,7 +603,19 @@ function FormDailyOffice() {
         if (s.status === "Finish" && !canFinish(b.spkId, s.segmentId)) {
           return "Status Finish tidak bisa dipilih karena lapangan belum Finish di segment ini.";
         }
-        if (isMarkingSleeve(b.spkId, s.segmentId)) continue; // marking sleeve: tanpa joint
+        if (isMarkingSegment(b.spkId, s.segmentId)) {
+          const names = (s.spots ?? []).map((x) => String(x).trim());
+          if (names.length === 0) {
+            return "Isi jumlah spot pada segment marking sleeve.";
+          }
+          if (names.some((x) => !x)) {
+            return "Isi semua kolom spot pada segment marking sleeve.";
+          }
+          if (new Set(names.map((x) => x.toLowerCase())).size !== names.length) {
+            return "Nama/nomor spot tidak boleh sama dalam satu segment.";
+          }
+        }
+        if (isMarkingSleeve(b.spkId, s.segmentId)) continue; // Admin marking sleeve: tanpa joint
         if (
           s.jointDari &&
           s.jointSampai &&
@@ -632,6 +669,10 @@ function FormDailyOffice() {
           s.jointSampai === "" || isMarkingSleeve(b.spkId, s.segmentId)
             ? null
             : Number(s.jointSampai),
+        spot_names:
+          isMarkingSegment(b.spkId, s.segmentId) && (s.spots ?? []).length > 0
+            ? s.spots.map((x) => String(x).trim())
+            : null,
         notes_report: s.catatan || null,
         status_report: s.status,
         progress: progressOf(b.spkId, s.segmentId),
@@ -996,7 +1037,7 @@ function FormDailyOffice() {
                                   {fieldMax === undefined
                                     ? "Lapangan belum menginput segment ini."
                                     : marking
-                                      ? "Segment marking sleeve: tanpa joint, Admin mendapat +5 poin."
+                                      ? "Segment marking sleeve: tanpa joint, isi jumlah spot (tiap spot 5 poin untuk Admin)."
                                       : `Joint dari lapangan: 1 - ${fieldMax} (boleh dikurangi, tidak boleh melebihi).`}
                                 </small>
                               )}
@@ -1122,6 +1163,43 @@ function FormDailyOffice() {
                             </label>
 </>
 )}
+
+                            {isMarkingSegment(block.spkId, seg.segmentId) && (
+                              <>
+                                <label className="df-field">
+                                  <span>
+                                    Jumlah spot <span className="df-req">*</span>
+                                  </span>
+                                  <input
+                                    type="number"
+                                    min="1"
+                                    max="50"
+                                    placeholder="Jumlah spot"
+                                    value={seg.jumlahSpot}
+                                    onChange={(e) => setJumlahSpot(i, j, e.target.value)}
+                                    disabled={!spkChosen}
+                                  />
+                                  {reportRole === "ADMIN" && (
+                                    <small style={{ display: "block", marginTop: 4, opacity: 0.75 }}>
+                                      Setiap spot dihitung 5 poin.
+                                    </small>
+                                  )}
+                                </label>
+                                {(seg.spots ?? []).map((spotName, k) => (
+                                  <label className="df-field" key={k}>
+                                    <span>
+                                      Spot {k + 1} <span className="df-req">*</span>
+                                    </span>
+                                    <input
+                                      type="text"
+                                      placeholder={`Nama / nomor spot ${k + 1}`}
+                                      value={spotName}
+                                      onChange={(e) => setSpotName(i, j, k, e.target.value)}
+                                    />
+                                  </label>
+                                ))}
+                              </>
+                            )}
 
                             <label className="df-field df-full">
                               <span>Catatan segment (opsional)</span>

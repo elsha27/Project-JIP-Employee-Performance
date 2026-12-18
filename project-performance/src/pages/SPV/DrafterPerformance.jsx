@@ -59,7 +59,7 @@ function PerformanceDetail({ record, history }) {
         <div className="sp-perf-note">
           {Number(record.marking_sleeve_count) > 0 && (
             <>
-              Segment marking sleeve: <strong>{record.marking_sleeve_count}</strong> × 5 poin (tanpa joint).{" "}
+              Spot marking sleeve: <strong>{record.marking_sleeve_count}</strong> × 5 poin = <strong>{formatNumber(record.marking_sleeve_count * 5, 0)}</strong> (tanpa joint).{" "}
             </>
           )}
           {Number(record.penalty_points) > 0 && (

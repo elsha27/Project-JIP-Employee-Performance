@@ -113,7 +113,7 @@ export async function fetchHolidayDateSet() {
   return new Set((data ?? []).map((row) => sliceDay(row.holiday_date)));
 }
 
-export const MARKING_SLEEVE_POINTS = 5; // poin tetap Admin per segment marking sleeve (tanpa joint)
+export const MARKING_SLEEVE_POINTS = 5; // poin Admin per SPOT marking sleeve (tanpa joint)
 export const LATE_SEGMENT_PENALTY = 10; // pengurangan per segment yang diinput lewat tanggal close SPK
 
 // tanggal close SPK: { [spk_number]: "YYYY-MM-DD" | null }
@@ -208,7 +208,7 @@ export async function fetchMonthDailyRows(monthKey, lastDate) {
     supabase
       .from("daily_report_office")
       .select(
-        "daily_admin_id, no_batch, report_date, report_role, spk_number, work_order, start_joint, end_joint, status_report",
+        "daily_admin_id, no_batch, report_date, report_role, spk_number, work_order, start_joint, end_joint, status_report, spot_names",
       )
       .gte("report_date", `${monthKey}-01`)
       .lte("report_date", lastDate)
@@ -320,7 +320,8 @@ export function buildWorkItems({ dailyRows, fieldSegmentInfo, spkCloseDates = {}
     item.status = row.status_report ?? item.status;
   });
 
-  // Admin + segment marking sleeve: tanpa joint, +5 poin sekali per orang per segment
+  // Admin + segment marking sleeve: tanpa joint, 5 poin per SPOT unik (per orang per segment)
+  const coveredSpotsByPersonSegment = {};
   markingRows
     .sort(
       (a, b) =>
@@ -333,28 +334,40 @@ export function buildWorkItems({ dailyRows, fieldSegmentInfo, spkCloseDates = {}
       const date = sliceDay(row.report_date);
       const late = isLate(row.spk_number, date);
       const itemKey = `${personSegmentKey}|${date}|marking`;
-      if (itemsByKey[itemKey]) {
-        itemsByKey[itemKey].status = row.status_report ?? itemsByKey[itemKey].status;
-        return;
+      if (!coveredSpotsByPersonSegment[personSegmentKey]) coveredSpotsByPersonSegment[personSegmentKey] = new Set();
+      const covered = coveredSpotsByPersonSegment[personSegmentKey];
+
+      const names = Array.isArray(row.spot_names) ? row.spot_names : [];
+      const newSpots = [];
+      names.forEach((rawName) => {
+        const name = String(rawName ?? "").trim();
+        const key = name.toLowerCase();
+        if (!name || covered.has(key)) return;
+        covered.add(key);
+        newSpots.push(name);
+      });
+
+      if (!itemsByKey[itemKey]) {
+        itemsByKey[itemKey] = {
+          noBatch: row.no_batch,
+          segmentKey,
+          date,
+          spkNumber: Number(row.spk_number),
+          workOrder: Number(row.work_order),
+          jointsWorked: 0,
+          lengthWorked: 0,
+          lengthMissing: false,
+          ranges: [],
+          spots: [],
+          status: row.status_report ?? null,
+          late,
+          marking: true,
+        };
       }
-      // poin +5 hanya sekali per orang per segment (hari pertama yang tidak terlambat)
-      const alreadyCredited = Object.values(itemsByKey).some(
-        (item) => item.marking && !item.late && item.noBatch === row.no_batch && item.segmentKey === segmentKey,
-      );
-      itemsByKey[itemKey] = {
-        noBatch: row.no_batch,
-        segmentKey,
-        date,
-        spkNumber: Number(row.spk_number),
-        workOrder: Number(row.work_order),
-        jointsWorked: !late && !alreadyCredited ? MARKING_SLEEVE_POINTS : 0,
-        lengthWorked: 0,
-        lengthMissing: false,
-        ranges: [],
-        status: row.status_report ?? null,
-        late,
-        marking: true,
-      };
+      const item = itemsByKey[itemKey];
+      item.status = row.status_report ?? item.status;
+      item.spots.push(...newSpots);
+      if (!late) item.jointsWorked += newSpots.length * MARKING_SLEEVE_POINTS;
     });
 
   return Object.values(itemsByKey);
@@ -449,6 +462,7 @@ export function calculateRoleMonth({
           length_missing: unit === "length" && item.lengthMissing,
           status: item.status,
           marking_sleeve: item.marking,
+          spots: item.spots ?? [],
           late: item.late,
           penalty: item.late ? LATE_SEGMENT_PENALTY : 0,
         })),
@@ -457,7 +471,9 @@ export function calculateRoleMonth({
 
     const countedOwnItems = ownItems.filter((item) => !item.late);
     const lateSegmentCount = ownItems.length - countedOwnItems.length;
-    const markingSleeveCount = countedOwnItems.filter((item) => item.marking && item.jointsWorked > 0).length;
+    const markingSleeveCount = countedOwnItems
+      .filter((item) => item.marking)
+      .reduce((sum, item) => sum + (item.spots?.length ?? 0), 0); // jumlah spot yang dihargai
     const penaltyPoints = lateSegmentCount * LATE_SEGMENT_PENALTY;
     const totalUnits = countedOwnItems.reduce((sum, item) => sum + toUnits(item), 0);
     const totalSegments = countedOwnItems.length; // segment per hari dijumlah selama sebulan
