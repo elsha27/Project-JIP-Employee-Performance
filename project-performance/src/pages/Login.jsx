@@ -9,6 +9,7 @@ const ROUTE_BY_POSITION = {
   pmcow: "/DaftarDaily",
   drafter: "/DaftarDaily", 
   supervisor: "/DashboardSPV",
+  reviewer: "/Reviewer",
 };
 
 const normalizePosition = (value) =>

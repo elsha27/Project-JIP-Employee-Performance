@@ -7,6 +7,7 @@ import Services from "./pages/Services";
 import Contact from "./pages/Contact";
 import Login from "./pages/Login";
 import DashboardSPV from "./pages/SPV/dashboard_spv";
+import ReviewerPage from "./pages/ReviewerPage";
 import PositionRoute from "./components/PositionRoute";
 import DaftarDaily from "./pages/DaftarDaily";
 import FieldDailyReportImport from "./pages/Field/FieldDailyReportImport";
@@ -52,6 +53,14 @@ function App() {
           element={
             <PositionRoute allowPositions={["SUPERVISOR"]}>
               <DashboardSPV />
+            </PositionRoute>
+          }
+        />
+        <Route
+          path="/Reviewer"
+          element={
+            <PositionRoute allowPositions={["REVIEWER"]}>
+              <ReviewerPage />
             </PositionRoute>
           }
         />

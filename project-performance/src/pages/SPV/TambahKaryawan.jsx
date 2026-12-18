@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { supabase } from "../../lib/supabase";
 
-const POSITIONS = ["ADMIN", "SUPERVISOR", "PMCOW", "DRAFTER", "CREW"];
+const POSITIONS = ["ADMIN", "SUPERVISOR", "PMCOW", "DRAFTER", "CREW", "REVIEWER"];
 
 const posOf = (e) => String(e?.employee_position ?? "").trim().toUpperCase();
 const isActive = (e) => e?.is_active !== false;
