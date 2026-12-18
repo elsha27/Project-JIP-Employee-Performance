@@ -228,12 +228,14 @@ function FormDailyOffice() {
   const [reportRole, setReportRole] = useState("ADMIN");
   // rentang joint yang sudah pernah diinput orang ini per (SPK + work order)
   const [myRanges, setMyRanges] = useState({});
+  // segment marking sleeve (dari work_type lapangan) per (SPK + work order)
+  const [fieldMarking, setFieldMarking] = useState({});
 
   useEffect(() => {
     const fetchData = async () => {
       // Mengambil data SPK (semua halaman, bukan hanya 1000 baris pertama)
       const { data: spkData, error: spkError } = await fetchAll(() =>
-        supabase.from("spk").select("spk_number").order("spk_number"),
+        supabase.from("spk").select("spk_number, close_spk").order("spk_number"),
       );
 
       if (spkError) {
@@ -260,7 +262,7 @@ function FormDailyOffice() {
       const { data: fieldData, error: fieldError } = await fetchAll(() =>
         supabase
           .from("field_daily_reports")
-          .select("spk_no, work_order, end_joint, status")
+          .select("spk_no, work_order, end_joint, status, work_type")
           .order("id"),
       );
 
@@ -271,11 +273,15 @@ function FormDailyOffice() {
         const anyEnd = {}; // nomor joint tertinggi dari semua laporan (cadangan)
         const finished = {};
         const known = {}; // segment yang sudah pernah diinput lapangan
+        const marking = {}; // segment marking sleeve
         (fieldData ?? []).forEach((r) => {
           if (!r.spk_no || !r.work_order) return;
           const k = fieldKey(r.spk_no, r.work_order);
           const end = Number(r.end_joint) || 0;
           known[k] = true;
+          if (String(r.work_type ?? "").toLowerCase().includes("marking")) {
+            marking[k] = true;
+          }
           anyEnd[k] = Math.max(anyEnd[k] ?? 0, end);
           if (
             String(r.status ?? "")
@@ -294,6 +300,7 @@ function FormDailyOffice() {
         });
         setFieldJoints(map);
         setFieldFinished(finished);
+        setFieldMarking(marking);
       }
 
       // Mengambil data karyawan yang sedang login
@@ -332,38 +339,50 @@ function FormDailyOffice() {
             nama: emp.employee_name,
             posisi: emp.employee_position,
           }));
-
-          // rentang joint yang sudah pernah diinput (dasar progress kumulatif)
-          const { data: mine, error: mineError } = await fetchAll(() =>
-            supabase
-              .from("daily_report_office")
-              .select("spk_number, work_order, start_joint, end_joint")
-              .eq("no_batch", emp.no_batch)
-              .not("work_order", "is", null)
-              .order("report_date")
-              .order("spk_number")
-              .order("work_order")
-              .order("start_joint"),
-          );
-
-          if (mineError) {
-            console.error("Gagal mengambil riwayat joint:", mineError.message);
-          } else {
-            const rangeMap = {};
-            (mine ?? []).forEach((r) => {
-              if (r.start_joint == null || r.end_joint == null) return;
-              const k = fieldKey(r.spk_number, r.work_order);
-              if (!rangeMap[k]) rangeMap[k] = [];
-              rangeMap[k].push([Number(r.start_joint), Number(r.end_joint)]);
-            });
-            setMyRanges(rangeMap);
-          }
         }
       }
     };
 
     fetchData();
   }, []);
+
+  // rentang joint yang sudah pernah diinput orang ini, PER PERAN (Admin dan Drafter
+  // memakai tabel yang sama, jadi kerja Admin tidak boleh memunculkan peringatan di Drafter)
+  useEffect(() => {
+    if (!employeeNoBatch) return;
+    let cancelled = false;
+    const fetchRanges = async () => {
+      const { data: mine, error: mineError } = await fetchAll(() =>
+        supabase
+          .from("daily_report_office")
+          .select("spk_number, work_order, start_joint, end_joint")
+          .eq("no_batch", employeeNoBatch)
+          .eq("report_role", reportRole)
+          .not("work_order", "is", null)
+          .order("report_date")
+          .order("spk_number")
+          .order("work_order")
+          .order("start_joint"),
+      );
+      if (cancelled) return;
+      if (mineError) {
+        console.error("Gagal mengambil riwayat joint:", mineError.message);
+        return;
+      }
+      const rangeMap = {};
+      (mine ?? []).forEach((r) => {
+        if (r.start_joint == null || r.end_joint == null) return;
+        const k = fieldKey(r.spk_number, r.work_order);
+        if (!rangeMap[k]) rangeMap[k] = [];
+        rangeMap[k].push([Number(r.start_joint), Number(r.end_joint)]);
+      });
+      setMyRanges(rangeMap);
+    };
+    fetchRanges();
+    return () => {
+      cancelled = true;
+    };
+  }, [employeeNoBatch, reportRole]);
 
   const [spkBlocks, setSpkBlocks] = useState([emptySpk()]);
   // keterangan kegiatan di luar pekerjaan SPK
@@ -390,6 +409,7 @@ function FormDailyOffice() {
     const key = fieldKey(spkId, segmentId);
     const max = fieldJoints[key];
     if (!max) return null;
+    if (isMarkingSleeve(spkId, segmentId)) return null;
 
     const ranges = PROGRESS_KUMULATIF ? [...(myRanges[key] ?? [])] : [];
     spkBlocks.forEach((b) =>
@@ -409,6 +429,32 @@ function FormDailyOffice() {
     PROGRESS_KUMULATIF && spkId && segmentId
       ? countJoints(myRanges[fieldKey(spkId, segmentId)] ?? [])
       : 0;
+
+  // Admin + segment marking sleeve: tanpa joint (+5 poin), progress disembunyikan
+  const isMarkingSleeve = (spkId, segmentId) =>
+    reportRole === "ADMIN" &&
+    Boolean(spkId && segmentId) &&
+    fieldMarking[fieldKey(spkId, segmentId)] === true;
+
+  // tanggal close SPK
+  const closeDateOf = (spkId) => {
+    const row = spkList.find((x) => String(x.spk_number) === String(spkId));
+    return row?.close_spk ? String(row.close_spk).slice(0, 10) : null;
+  };
+
+  // jumlah joint pada rentang yang sedang diisi yang SUDAH pernah dikerjakan (peran ini)
+  const overlapJoints = (spkId, segmentId, dari, sampai) => {
+    if (!spkId || !segmentId || dari === "" || sampai === "") return 0;
+    const a = Number(dari);
+    const b = Number(sampai);
+    if (!Number.isFinite(a) || !Number.isFinite(b) || b < a) return 0;
+    const before = myRanges[fieldKey(spkId, segmentId)] ?? [];
+    let count = 0;
+    for (let joint = a; joint <= b; joint += 1) {
+      if (before.some(([x, y]) => joint >= x && joint <= y)) count += 1;
+    }
+    return count;
+  };
 
   // Admin hanya boleh memilih status Finish kalau lapangan sudah Finish di segment itu.
   // Peran DRAFTER tidak dibatasi di sini.
@@ -465,10 +511,11 @@ function FormDailyOffice() {
       const spkId = spkBlocks[i].spkId;
       const currentStatus = spkBlocks[i].segments[j].status;
       const max = value ? fieldJoints[fieldKey(spkId, value)] : undefined;
+      const marking = value ? isMarkingSleeve(spkId, value) : false;
       patchSegment(i, j, {
         segmentId: value,
-        jointDari: max ? "1" : "",
-        jointSampai: max ? String(max) : "",
+        jointDari: max && !marking ? "1" : "",
+        jointSampai: max && !marking ? String(max) : "",
         // kalau segment baru belum Finish di lapangan, status Finish dikosongkan
         status:
           currentStatus === "Finish" && !canFinish(spkId, value)
@@ -531,6 +578,7 @@ function FormDailyOffice() {
         if (s.status === "Finish" && !canFinish(b.spkId, s.segmentId)) {
           return "Status Finish tidak bisa dipilih karena lapangan belum Finish di segment ini.";
         }
+        if (isMarkingSleeve(b.spkId, s.segmentId)) continue; // marking sleeve: tanpa joint
         if (
           s.jointDari &&
           s.jointSampai &&
@@ -576,8 +624,14 @@ function FormDailyOffice() {
         clock_out: header.jamPulang,
         spk_number: Number(b.spkId),
         work_order: Number(s.segmentId),
-        start_joint: s.jointDari === "" ? null : Number(s.jointDari),
-        end_joint: s.jointSampai === "" ? null : Number(s.jointSampai),
+        start_joint:
+          s.jointDari === "" || isMarkingSleeve(b.spkId, s.segmentId)
+            ? null
+            : Number(s.jointDari),
+        end_joint:
+          s.jointSampai === "" || isMarkingSleeve(b.spkId, s.segmentId)
+            ? null
+            : Number(s.jointSampai),
         notes_report: s.catatan || null,
         status_report: s.status,
         progress: progressOf(b.spkId, s.segmentId),
@@ -877,6 +931,17 @@ function FormDailyOffice() {
                         : undefined;
                       const progress = progressOf(block.spkId, seg.segmentId);
                       const before = doneBefore(block.spkId, seg.segmentId);
+                      const marking = isMarkingSleeve(block.spkId, seg.segmentId);
+                      const overlap = overlapJoints(
+                        block.spkId,
+                        seg.segmentId,
+                        seg.jointDari,
+                        seg.jointSampai,
+                      );
+                      const closeDate = closeDateOf(block.spkId);
+                      const lateClose =
+                        Boolean(closeDate && header.tanggal) &&
+                        header.tanggal > closeDate;
 
                       return (
                         <div className="df-segment" key={j}>
@@ -930,7 +995,22 @@ function FormDailyOffice() {
                                 >
                                   {fieldMax === undefined
                                     ? "Lapangan belum menginput segment ini."
-                                    : `Joint dari lapangan: 1 - ${fieldMax} (boleh dikurangi, tidak boleh melebihi).`}
+                                    : marking
+                                      ? "Segment marking sleeve: tanpa joint, Admin mendapat +5 poin."
+                                      : `Joint dari lapangan: 1 - ${fieldMax} (boleh dikurangi, tidak boleh melebihi).`}
+                                </small>
+                              )}
+                              {seg.segmentId && lateClose && (
+                                <small
+                                  style={{
+                                    display: "block",
+                                    marginTop: 4,
+                                    color: "#b42318",
+                                  }}
+                                >
+                                  Tanggal laporan melewati tanggal close SPK (
+                                  {closeDate}). Segment ini tidak dihitung dan
+                                  dikenai penalti 10 poin.
                                 </small>
                               )}
                             </label>
@@ -975,6 +1055,8 @@ function FormDailyOffice() {
                                 )}
                             </label>
 
+{!marking && (
+<>
                             <label className="df-field">
                               <span>Progress % (otomatis dari joint)</span>
                               <input
@@ -1024,7 +1106,22 @@ function FormDailyOffice() {
                                 onChange={(e) => updateSegment(i, j, e)}
                                 disabled={!spkChosen}
                               />
+                            {overlap > 0 && (
+                                <small
+                                  style={{
+                                    display: "block",
+                                    marginTop: 4,
+                                    color: "#b54708",
+                                  }}
+                                >
+                                  {overlap} joint pada rentang ini sudah pernah
+                                  Anda kerjakan sebagai {reportRole} (tidak
+                                  dihitung dua kali).
+                                </small>
+                              )}
                             </label>
+</>
+)}
 
                             <label className="df-field df-full">
                               <span>Catatan segment (opsional)</span>

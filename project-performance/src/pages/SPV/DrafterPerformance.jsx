@@ -55,6 +55,23 @@ function PerformanceDetail({ record, history }) {
         {formatDateTime(record.calculated_at)}.
       </div>
 
+      {!attendanceOnly && (Number(record.penalty_points) > 0 || Number(record.marking_sleeve_count) > 0) && (
+        <div className="sp-perf-note">
+          {Number(record.marking_sleeve_count) > 0 && (
+            <>
+              Segment marking sleeve: <strong>{record.marking_sleeve_count}</strong> × 5 poin (tanpa joint).{" "}
+            </>
+          )}
+          {Number(record.penalty_points) > 0 && (
+            <>
+              Penalti: <strong>{record.late_segment_count}</strong> segment diinput lewat tanggal close SPK × 10 ={" "}
+              <strong>−{formatNumber(record.penalty_points, 0)}</strong> poin (dikurangkan dari poin bulan ini; joint/length
+              dan hitungan segment-nya tidak dihitung).
+            </>
+          )}
+        </div>
+      )}
+
       {attendanceOnly ? (
         <div className="sp-perf-note">
           Tidak ada daily di peran ini pada bulan ini, jadi hanya kehadiran yang ditampilkan dan bulan ini tidak
@@ -62,16 +79,8 @@ function PerformanceDetail({ record, history }) {
         </div>
       ) : (
         <div className="sp-perf-note">
-          Standar bulan ini (rata-rata {record.standard_sample_people} {ROLE_LABEL}):{" "}
-          <strong>
-            {formatNumber(record.standard_units_per_day, 0)} {UNIT_LABEL} per hari
-          </strong>{" "}
-          dan <strong>{formatNumber(record.standard_segments_per_day, 0)} segment per hari</strong>. Yang bersangkutan:{" "}
-          <strong>
-            {formatNumber(record.units_per_day, 0)} {UNIT_LABEL} per hari
-          </strong>{" "}
-          dan <strong>{formatNumber(record.segments_per_day, 0)} segment per hari</strong>. Pembagi memakai seluruh
-          hari kerja, termasuk hari tidak masuk.
+          Standar bulan ini dihitung dari rata-rata {record.standard_sample_people} {ROLE_LABEL}. Pembagi memakai
+          seluruh hari kerja, termasuk hari tidak masuk.
         </div>
       )}
 
@@ -79,6 +88,38 @@ function PerformanceDetail({ record, history }) {
         <div style={{ fontWeight: 600, fontSize: 13, marginBottom: 6 }}>
           Rincian poin harian ({dailies.length} hari input daily)
         </div>
+
+        {!attendanceOnly && (
+          <div style={{ display: "flex", gap: 12, flexWrap: "wrap", marginBottom: 10 }}>
+            {[
+              {
+                label: `${UNIT_LABEL.charAt(0).toUpperCase() + UNIT_LABEL.slice(1)} per hari`,
+                value: record.units_per_day,
+                standard: record.standard_units_per_day,
+              },
+              {
+                label: "Segment per hari",
+                value: record.segments_per_day,
+                standard: record.standard_segments_per_day,
+              },
+            ].map((box) => (
+              <div
+                key={box.label}
+                style={{
+                  minWidth: 170,
+                  padding: "10px 14px",
+                  border: "1px solid #dbe2ec",
+                  borderRadius: 10,
+                  background: "#fff",
+                }}
+              >
+                <div style={{ fontSize: 12, color: "#64748b" }}>{box.label}</div>
+                <div style={{ fontSize: 22, fontWeight: 700, lineHeight: 1.3 }}>{formatNumber(box.value, 0)}</div>
+                <div style={{ fontSize: 12, color: "#64748b" }}>standar {formatNumber(box.standard, 0)}</div>
+              </div>
+            ))}
+          </div>
+        )}
         <div className="sp-perf-note">
           Poin harian = {UNIT_LABEL} dikerjakan + skor kehadiran hari itu (belum berbobot). Bobot{" "}
           {percentWeight(WEIGHT_VOLUME)}% dan {percentWeight(WEIGHT_ATTENDANCE)}% baru diterapkan setelah satu bulan:
@@ -100,6 +141,7 @@ function PerformanceDetail({ record, history }) {
                   <th>Jenis</th>
                   <th>Segment</th>
                   <th>{UNIT_LABEL.charAt(0).toUpperCase() + UNIT_LABEL.slice(1)} dikerjakan</th>
+                  <th>Penalti</th>
                   <th>Poin harian</th>
                 </tr>
               </thead>
@@ -120,7 +162,13 @@ function PerformanceDetail({ record, history }) {
                           )}
                         </td>
                         <td>{daily.segments}</td>
-                        <td>{formatNumber(daily.units, UNIT_DECIMALS === 0 ? 0 : 2)}</td>
+                        <td>
+                          {formatNumber(daily.units, UNIT_DECIMALS === 0 ? 0 : 2)}
+                          {Array.isArray(daily.works) && daily.works.some((work) => work.marking_sleeve && !work.late) && (
+                            <span className="sp-perf-badge" style={{ marginLeft: 6 }}>Marking sleeve</span>
+                          )}
+                        </td>
+                        <td>{Number(daily.penalty_points) > 0 ? `−${formatNumber(daily.penalty_points, 0)} (${daily.late_segments} segment lewat close)` : "-"}</td>
                         <td>
                           <strong>{formatNumber(daily.total_points, 2)}</strong>
                         </td>
@@ -490,11 +538,10 @@ export default function DrafterPerformance({ employeeMap = {}, onRefreshKey, tit
                       <th>Hadir</th>
                       <th>Lembur</th>
                       <th>Total {UNIT_LABEL}</th>
-                      <th>{UNIT_LABEL.charAt(0).toUpperCase() + UNIT_LABEL.slice(1)} / hari</th>
                       <th>Segment</th>
-                      <th>Segment / hari</th>
                       <th>Volume ({percentWeight(WEIGHT_VOLUME)}%)</th>
                       <th>Absensi ({percentWeight(WEIGHT_ATTENDANCE)}%)</th>
+                      <th>Penalti</th>
                       <th>Total poin</th>
                       <th>Status</th>
                     </tr>
@@ -503,7 +550,7 @@ export default function DrafterPerformance({ employeeMap = {}, onRefreshKey, tit
                   <tbody>
                     {visible.length === 0 ? (
                       <tr>
-                        <td colSpan={13} className="sp-perf-empty">
+                        <td colSpan={12} className="sp-perf-empty">
                           Tidak ada data performa untuk periode ini.
                         </td>
                       </tr>
@@ -536,13 +583,14 @@ export default function DrafterPerformance({ employeeMap = {}, onRefreshKey, tit
                               </td>
                               <td>{overtimeDays > 0 ? `${overtimeDays} hari` : "-"}</td>
                               <td>{attendanceOnly ? "-" : formatNumber(record.total_work_units, 2)}</td>
-                              <td>{attendanceOnly ? "-" : formatNumber(record.units_per_day, 0)}</td>
                               <td>{attendanceOnly ? "-" : record.total_segments}</td>
-                              <td>{attendanceOnly ? "-" : formatNumber(record.segments_per_day, 0)}</td>
                               <td>{attendanceOnly ? "-" : formatNumber(record.volume_points, 2)}</td>
                               <td>
                                 {formatNumber(record.attendance_points, 2)}
                                 <div className="sp-muted">skor {formatNumber(record.attendance_score, 2)}</div>
+                              </td>
+                              <td>
+                                {Number(record.penalty_points) > 0 ? `−${formatNumber(record.penalty_points, 0)}` : "-"}
                               </td>
                               <td>
                                 <strong>{formatNumber(record.monthly_total_points, 2)}</strong>
@@ -558,7 +606,7 @@ export default function DrafterPerformance({ employeeMap = {}, onRefreshKey, tit
 
                             {isOpen && (
                               <tr className="sp-perf-detail-row">
-                                <td colSpan={13}>
+                                <td colSpan={12}>
                                   <PerformanceDetail
                                     record={record}
                                     history={records.filter(

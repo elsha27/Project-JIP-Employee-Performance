@@ -4,6 +4,9 @@ import {
   calculateRoleMonth,
   fetchAllPages,
   fetchBatchesWithRole,
+  buildFieldSegmentInfo,
+  fetchFieldRowsBySpk,
+  fetchSpkCloseDates,
   fetchHolidayDateSet,
   lastCalculationDate,
   fetchMonthDailyRows,
@@ -37,6 +40,11 @@ export async function calculateAndSaveAdminPerformance(batch, triggerDate) {
   const allRows = await fetchMonthDailyRows(monthKey, lastDate);
   const roleRows = allRows.filter((row) => String(row.report_role ?? "").toUpperCase() === REPORT_ROLE);
 
+  // segment marking sleeve dikenali dari laporan lapangan
+  const fieldRows = await fetchFieldRowsBySpk(roleRows.map((row) => row.spk_number));
+  const fieldSegmentInfo = buildFieldSegmentInfo(fieldRows);
+  const spkCloseDates = await fetchSpkCloseDates(roleRows.map((row) => row.spk_number));
+
   const results = calculateRoleMonth({
     unit: WORK_UNIT,
     monthKey,
@@ -44,6 +52,8 @@ export async function calculateAndSaveAdminPerformance(batch, triggerDate) {
     holidays,
     roleRows,
     allRows,
+    fieldSegmentInfo,
+    spkCloseDates,
     extraBatches: [batch],
   });
 
@@ -112,6 +122,10 @@ export async function recalculateAllAdminPerformanceFromScratch() {
     // orang berperan ganda yang hanya punya daily di peran lain: tampil sebagai absensi saja
     const extraBatches = [...new Set(allRows.map((row) => row.no_batch))].filter((id) => roleBatches.has(id));
 
+    const fieldRows = await fetchFieldRowsBySpk(roleRows.map((row) => row.spk_number));
+    const fieldSegmentInfo = buildFieldSegmentInfo(fieldRows);
+    const spkCloseDates = await fetchSpkCloseDates(roleRows.map((row) => row.spk_number));
+
     const results = calculateRoleMonth({
       unit: WORK_UNIT,
       monthKey,
@@ -119,6 +133,8 @@ export async function recalculateAllAdminPerformanceFromScratch() {
       holidays,
       roleRows,
       allRows,
+      fieldSegmentInfo,
+      spkCloseDates,
       extraBatches,
     });
     results.forEach((result) => records.push(buildPerformanceRecord(latestDateByMonth[monthKey], result)));

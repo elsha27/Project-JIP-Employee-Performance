@@ -5,6 +5,7 @@ import {
   fetchAllPages,
   buildFieldSegmentInfo,
   fetchFieldRowsBySpk,
+  fetchSpkCloseDates,
   fetchBatchesWithRole,
   fetchHolidayDateSet,
   lastCalculationDate,
@@ -42,6 +43,7 @@ export async function calculateAndSaveDrafterPerformance(batch, triggerDate) {
   // length per joint segment berasal dari laporan lapangan
   const fieldRows = await fetchFieldRowsBySpk(roleRows.map((row) => row.spk_number));
   const fieldSegmentInfo = buildFieldSegmentInfo(fieldRows);
+  const spkCloseDates = await fetchSpkCloseDates(roleRows.map((row) => row.spk_number));
 
   const results = calculateRoleMonth({
     unit: WORK_UNIT,
@@ -51,6 +53,7 @@ export async function calculateAndSaveDrafterPerformance(batch, triggerDate) {
     roleRows,
     allRows,
     fieldSegmentInfo,
+    spkCloseDates,
     extraBatches: [batch],
   });
 
@@ -117,6 +120,7 @@ export async function recalculateAllDrafterPerformanceFromScratch() {
     const roleRows = allRows.filter((row) => String(row.report_role ?? "").toUpperCase() === REPORT_ROLE);
     const fieldRows = await fetchFieldRowsBySpk(roleRows.map((row) => row.spk_number));
     const fieldSegmentInfo = buildFieldSegmentInfo(fieldRows);
+    const spkCloseDates = await fetchSpkCloseDates(roleRows.map((row) => row.spk_number));
 
     // orang berperan ganda yang hanya punya daily di peran lain: tampil sebagai absensi saja
     const extraBatches = [...new Set(allRows.map((row) => row.no_batch))].filter((id) => roleBatches.has(id));
@@ -129,6 +133,7 @@ export async function recalculateAllDrafterPerformanceFromScratch() {
       roleRows,
       allRows,
       fieldSegmentInfo,
+      spkCloseDates,
       extraBatches,
     });
     results.forEach((result) => records.push(buildPerformanceRecord(latestDateByMonth[monthKey], result)));
