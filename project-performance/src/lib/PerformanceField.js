@@ -12,6 +12,9 @@ export const WEIGHT_FIELD_POINTS = 0.7;
 // file lain yang masih meng-import-nya tidak error. Tidak dipakai di hitungan.
 export const MINIMUM_DAILY_JOBS = 0;
 export const TARGET_DAILY_JOBS = 90; // maksimal job yang dihitung per hari
+
+// PENTING: POINT_PER_JOB hanya untuk POIN KINERJA.
+// Tabungan selalu dalam satuan JOB, tidak pernah dikali konstanta ini.
 export const POINT_PER_JOB = 1.11;
 
 export const OVERTIME_BONUS_POINTS = 10;
@@ -37,6 +40,15 @@ export const HOLIDAY_API_URL = "https://api-harilibur.vercel.app/api";
 // UTM, On Plot, dan data lama (kosong) = "job".
 export const getWorkCategory = (workType) => {
   const t = String(workType ?? "").trim().toLowerCase();
+
+  if (t.includes("kehadiran")) return "attendance"; // tidak ada job/poin kerja
+
+  // Pekerjaan Lain: "Lain - Job" | "Lain - Panjang" | "Lain - Pairs"
+  if (t.startsWith("lain")) {
+    if (t.includes("pairs")) return "marking";
+    if (t.includes("panjang")) return "visual";
+    return "job";
+  }
 
   if (t === "visual") return "visual";
   if (t.includes("marking")) return "marking"; // dihitung dari panjang (pairs)
@@ -189,6 +201,7 @@ export const getAsOfDate = (period, today) => {
    ===================================================================== */
 
 // Aturan tabungan job harian (dipakai halaman performance dan form daily report).
+// SEMUA ANGKA DALAM SATUAN JOB (bukan poin).
 // - job > 90  : kelebihannya masuk tabungan (earned), poin dihitung 90 job.
 // - job < 90  : dilengkapi dari tabungan sampai maksimal 90 (tanpa minimal job).
 export const applyJobSavings = (jobs, previousBalance) => {
@@ -227,19 +240,25 @@ export function computeFieldPerformance({
 
   /* ---------------- A. PETA KARYAWAN ---------------- */
 
-  const employeeByName = new Map();
+  // no_batch adalah primary key employees. Nama hanya untuk tampilan,
+  // tidak pernah dipakai untuk menentukan identitas anggota crew.
+  const employeeByBatch = new Map(
+    safeEmployees
+      .filter((employee) => String(employee.no_batch ?? "").trim())
+      .map((employee) => [String(employee.no_batch).trim(), employee]),
+  );
 
-  safeEmployees.forEach((employee) => {
-    const name = String(employee.employee_name ?? "").trim();
+  const getCrewBatches = (report) => {
+    const batches = Array.isArray(report.crew_batches)
+      ? report.crew_batches
+      : [];
 
-    if (!name) return;
-
-    if (!employeeByName.has(name)) {
-      employeeByName.set(name, []);
-    }
-
-    employeeByName.get(name).push(employee);
-  });
+    return [...new Set(
+      batches
+        .map((batch) => String(batch ?? "").trim())
+        .filter((batch) => batch && employeeByBatch.has(batch)),
+    )];
+  };
 
   /* ---------------- B. TOTAL JOB / KM VISUAL PMCoW PER HARI ---------------- */
 
@@ -261,11 +280,7 @@ export function computeFieldPerformance({
         visual_km: 0, // km visual (meter / 50, dibulatkan ke atas per segment)
         marking_length: 0, // total panjang marking sleeve (meter) hari itu
         marking_pairs: 0, // pairs = marking_length / 1,2 (dibulatkan ke atas)
-        points: 0,
-        jobs_effective: 0,
-        savings_earned: 0,
-        savings_used: 0,
-        savings_balance: 0,
+        other_points: 0, // poin visual + marking (job & tabungan dihitung per orang)
       });
     }
 
@@ -282,70 +297,20 @@ export function computeFieldPerformance({
     }
   });
 
-  /* ---------------- C. POIN + TABUNGAN JOB PER PMCoW ---------------- */
+  /* ---------------- C. POIN VISUAL & MARKING PER PMCoW PER HARI ---------------- */
 
-  // Riwayat saldo tabungan per PMCoW: pmcow -> [{ date, balance }]
-  const savingsLedger = new Map();
-  const savingsBalance = new Map();
-
-  const sortedDays = Array.from(pmcowDay.values()).sort((a, b) =>
-    a.report_date.localeCompare(b.report_date),
-  );
-
-  sortedDays.forEach((item) => {
+  // Poin job dan tabungan job dihitung PER ORANG (bagian E), karena crew
+  // memiliki tabungan sendiri dan bisa ikut PMCoW yang berbeda tiap hari.
+  pmcowDay.forEach((item) => {
     // Laporan setelah hari ini tidak dihitung.
     if (item.report_date > today) return;
 
-    const previous = savingsBalance.get(item.batch_pmcow) ?? 0;
-
-    const { effectiveJobs, earned, used } = applyJobSavings(
-      item.jobs,
-      previous,
-    );
-
-    const balance = round2(previous + earned - used);
-    savingsBalance.set(item.batch_pmcow, balance);
-
-    if (!savingsLedger.has(item.batch_pmcow)) {
-      savingsLedger.set(item.batch_pmcow, []);
-    }
-    savingsLedger
-      .get(item.batch_pmcow)
-      .push({ date: item.report_date, balance });
-
-    item.jobs_effective = effectiveJobs;
-    item.savings_earned = earned;
-    item.savings_used = used;
-    item.savings_balance = balance;
-
-    // Poin job: TANPA minimal job, maksimal 90 job per hari.
-    // Berapa pun job-nya langsung dikali POINT_PER_JOB (mis. 20 job = 22,2).
-    const jobPoints = effectiveJobs * POINT_PER_JOB;
-
-    // Poin visual: per km, tanpa minimal dan tanpa target harian.
-    const visualPoints = item.visual_km * VISUAL_POINT_PER_KM;
-
-    // Poin marking sleeve: jumlah pairs LANGSUNG menjadi poin
-    // (tidak dikali 1,11), tanpa minimal dan tanpa batas.
+    // Visual: per km. Marking: jumlah pairs LANGSUNG menjadi poin (tidak x 1,11).
     const markingPairs = meterToMarkingPairs(item.marking_length);
     item.marking_pairs = markingPairs;
-    const markingPoints = markingPairs;
 
-    item.points = jobPoints + visualPoints + markingPoints;
+    item.other_points = item.visual_km * VISUAL_POINT_PER_KM + markingPairs;
   });
-
-  // Saldo tabungan PMCoW pada tanggal tertentu.
-  const getSavingsBalanceAt = (pmcow, asOf) => {
-    const ledger = savingsLedger.get(pmcow) ?? [];
-    let balance = 0;
-
-    for (const entry of ledger) {
-      if (entry.date <= asOf) balance = entry.balance;
-      else break;
-    }
-
-    return balance;
-  };
 
   /* ---------------- D. PARTISIPASI PERSONEL ---------------- */
 
@@ -371,33 +336,21 @@ export function computeFieldPerformance({
     addParticipation(item.report_date, item.batch_pmcow, item.batch_pmcow);
   });
 
-  // Crew dihitung berdasarkan crew_names.
+  // Crew diidentifikasi langsung dengan employees.no_batch melalui crew_batches.
+  // Satu pekerja hanya dihitung sekali per tanggal dan PMCoW, meskipun
+  // namanya muncul di beberapa baris segment pada laporan yang sama.
   safeReports.forEach((report) => {
     const date = getDateOnly(report.report_date);
     const pmcow = String(report.batch_pmcow ?? "").trim();
 
     if (!date || !pmcow) return;
 
-    const crewNames = Array.isArray(report.crew_names)
-      ? report.crew_names
-      : [];
-
-    crewNames.forEach((crewName) => {
-      const name = String(crewName ?? "").trim();
-
-      if (!name) return;
-
-      const matchedEmployees = employeeByName.get(name) ?? [];
-
-      matchedEmployees.forEach((employee) => {
-        if (!employee.no_batch) return;
-
-        addParticipation(date, employee.no_batch, pmcow);
-      });
+    getCrewBatches(report).forEach((crewBatch) => {
+      addParticipation(date, crewBatch, pmcow);
     });
   });
 
-  /* ---------------- E. POIN PER PERSONEL PER HARI ---------------- */
+  /* ---------------- E. JOB, TABUNGAN & POIN PER PERSONEL PER HARI ---------------- */
 
   const personDay = new Map();
 
@@ -408,43 +361,88 @@ export function computeFieldPerformance({
     // Jangan menghitung laporan setelah tanggal hari ini.
     if (date > today) return;
 
-    const pmcowKey = makeKey(date, item.via_pmcow);
-    const pmcow = pmcowDay.get(pmcowKey);
+    const pmcow = pmcowDay.get(makeKey(date, item.via_pmcow));
 
     if (!pmcow) return;
 
     const key = makeKey(date, person);
-
-    // Lembur = Sabtu, Minggu, atau tanggal merah.
-    const overtime = isNonWorkingDay(date, holidaySet);
 
     if (!personDay.has(key)) {
       personDay.set(key, {
         person_batch: person,
         report_date: date,
         period: getMonthKey(date),
-        is_overtime: overtime,
+        // Lembur = Sabtu, Minggu, atau tanggal merah.
+        is_overtime: isNonWorkingDay(date, holidaySet),
+        jobs: 0, // job yang diterima orang ini hari itu (dari PMCoW yang mengajak)
+        other_points: 0,
         points: 0,
         visual_km: 0,
         marking_pairs: 0,
-        savings_earned: 0,
-        savings_used: 0,
+        savings_earned: 0, // JOB
+        savings_used: 0, // JOB
         pmcows: new Set(),
       });
     }
 
-    // Poin normal + bonus lembur.
-    const dailyPoints = pmcow.points + (overtime ? OVERTIME_BONUS_POINTS : 0);
-
-    // Akumulasi jika personel ikut beberapa PMCoW.
+    // Crew menerima job yang sama dengan PMCoW yang mengajaknya.
+    // Jika ikut beberapa PMCoW di hari yang sama, job dijumlahkan.
     const record = personDay.get(key);
-    record.points += dailyPoints;
+    record.jobs += pmcow.jobs;
+    record.other_points += pmcow.other_points;
     record.visual_km += pmcow.visual_km;
     record.marking_pairs += pmcow.marking_pairs;
-    record.savings_earned += pmcow.savings_earned;
-    record.savings_used += pmcow.savings_used;
     record.pmcows.add(item.via_pmcow);
   });
+
+  // Tabungan JOB per ORANG (PMCoW maupun crew), berurutan per tanggal.
+  // Contoh crew: hari 1 ikut PMCoW A (100 job) -> dihitung 90, tabungan +10.
+  // Hari 2 ikut PMCoW B (95 job) -> dihitung 90, tabungan +5 (saldo 15).
+  const savingsLedger = new Map(); // person -> [{ date, balance }]
+  const savingsBalance = new Map();
+
+  Array.from(personDay.values())
+    .sort((a, b) => a.report_date.localeCompare(b.report_date))
+    .forEach((item) => {
+      const previous = savingsBalance.get(item.person_batch) ?? 0;
+
+      const { effectiveJobs, earned, used } = applyJobSavings(
+        item.jobs,
+        previous,
+      );
+
+      const balance = round2(previous + earned - used);
+      savingsBalance.set(item.person_batch, balance);
+
+      if (!savingsLedger.has(item.person_batch)) {
+        savingsLedger.set(item.person_batch, []);
+      }
+      savingsLedger
+        .get(item.person_batch)
+        .push({ date: item.report_date, balance });
+
+      item.savings_earned = earned;
+      item.savings_used = used;
+
+      // POINT_PER_JOB hanya untuk poin, tidak untuk tabungan.
+      item.points =
+        effectiveJobs * POINT_PER_JOB +
+        item.other_points +
+        (item.is_overtime ? OVERTIME_BONUS_POINTS : 0);
+    });
+
+  // Saldo tabungan (JOB) seseorang pada tanggal tertentu.
+  const getSavingsBalanceAt = (person, asOf) => {
+    const ledger = savingsLedger.get(person) ?? [];
+    let balance = 0;
+
+    for (const entry of ledger) {
+      if (entry.date <= asOf) balance = entry.balance;
+      else break;
+    }
+
+    return balance;
+  };
 
   /* ---------------- E2. PENGURANGAN POIN KENDALA LAPANGAN ---------------- */
 
@@ -501,17 +499,8 @@ export function computeFieldPerformance({
 
       touchPerson(report.batch_pmcow, reportDate);
 
-      const crewNames = Array.isArray(report.crew_names)
-        ? report.crew_names
-        : [];
-
-      crewNames.forEach((crewName) => {
-        const name = String(crewName ?? "").trim();
-        const matchedEmployees = employeeByName.get(name) ?? [];
-
-        matchedEmployees.forEach((employee) => {
-          touchPerson(employee.no_batch, reportDate);
-        });
+      getCrewBatches(report).forEach((crewBatch) => {
+        touchPerson(crewBatch, reportDate);
       });
     });
 
@@ -635,11 +624,8 @@ export function computeFieldPerformance({
       (e) => String(e.no_batch) === String(item.person_batch),
     );
 
-    // Saldo tabungan akhir periode (per PMCoW yang diikuti).
-    let savingsBalanceEnd = 0;
-    item.pmcows.forEach((p) => {
-      savingsBalanceEnd += getSavingsBalanceAt(p, asOf);
-    });
+    // Saldo tabungan akhir periode (JOB) milik orang ini sendiri.
+    const savingsBalanceEnd = getSavingsBalanceAt(item.person_batch, asOf);
 
     results.push({
       person_batch: item.person_batch,
@@ -654,7 +640,7 @@ export function computeFieldPerformance({
       // Informasi pengurangan kendala.
       obstacle_deduction: round2(item.obstacle_deduction ?? 0),
 
-      // Visual & tabungan job.
+      // Visual & tabungan job (satuan JOB).
       visual_km: round2(item.visual_km),
       marking_pairs: item.marking_pairs,
       savings_earned: round2(item.savings_earned),
@@ -811,7 +797,7 @@ export async function calculateFieldPerformance() {
       supabase
         .from("field_daily_reports")
         .select(
-          "report_date, batch_pmcow, job, crew_names, spk_no, work_order, work_type, total_length",
+          "report_date, batch_pmcow, job, crew_batches, spk_no, work_order, work_type, total_length",
         ),
 
       supabase
@@ -916,8 +902,10 @@ export async function calculateCumulativeFieldPerformance() {
    SALDO TABUNGAN JOB PMCoW (untuk form daily report)
    ===================================================================== */
 
-// Mengambil saldo tabungan PMCoW SEBELUM tanggal laporan, beserta
-// total job UTM / On Plot yang sudah tersimpan pada tanggal tersebut.
+// Mengambil saldo tabungan SEBELUM tanggal laporan untuk satu orang
+// (PMCoW), beserta total job pada tanggal tersebut. Hari di mana orang ini
+// ikut sebagai crew PMCoW lain juga dihitung, karena tabungan melekat ke
+// orang. Semua angka dalam satuan JOB.
 export async function fetchPmcowSavings(
   pmcowBatch,
   reportDate = formatISODate(new Date()),
@@ -926,24 +914,51 @@ export async function fetchPmcowSavings(
 
   if (!batch) return { balanceBefore: 0, jobsOnDate: 0 };
 
-  const { data, error } = await supabase
+  // Langkah 1: laporan di mana orang ini PMCoW atau ikut sebagai crew.
+  const { data: mine, error } = await supabase
     .from("field_daily_reports")
-    .select("report_date, job, work_type")
-    .eq("batch_pmcow", batch);
+    .select("report_date, batch_pmcow, crew_batches")
+    .or(`batch_pmcow.eq.${batch},crew_batches.cs.{${batch}}`);
 
   if (error) {
     throw new Error(`Gagal mengambil data tabungan: ${error.message}`);
   }
 
-  // Total job per hari (hanya UTM / On Plot).
+  // Pasangan tanggal + PMCoW yang diikuti orang ini.
+  const joined = new Set();
+  const pmcows = new Set();
+
+  (mine ?? []).forEach((row) => {
+    const date = getDateOnly(row.report_date);
+    const pmcow = String(row.batch_pmcow ?? "").trim();
+
+    if (!date || !pmcow) return;
+
+    joined.add(makeKey(date, pmcow));
+    pmcows.add(pmcow);
+  });
+
+  if (pmcows.size === 0) return { balanceBefore: 0, jobsOnDate: 0 };
+
+  // Langkah 2: total job (UTM / On Plot) PMCoW tersebut pada hari itu.
+  const { data, error: jobError } = await supabase
+    .from("field_daily_reports")
+    .select("report_date, batch_pmcow, job, work_type")
+    .in("batch_pmcow", Array.from(pmcows));
+
+  if (jobError) {
+    throw new Error(`Gagal mengambil data tabungan: ${jobError.message}`);
+  }
+
   const perDay = new Map();
 
   (data ?? []).forEach((row) => {
     if (getWorkCategory(row.work_type) !== "job") return;
 
     const date = getDateOnly(row.report_date);
+    const pmcow = String(row.batch_pmcow ?? "").trim();
 
-    if (!date) return;
+    if (!date || !joined.has(makeKey(date, pmcow))) return;
 
     perDay.set(date, (perDay.get(date) ?? 0) + parseJob(row.job));
   });

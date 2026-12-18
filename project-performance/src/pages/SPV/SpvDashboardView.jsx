@@ -25,10 +25,15 @@ const relTime = (ts) => {
 const fmtNum = (n) =>
   Number(n || 0).toLocaleString("id-ID", { maximumFractionDigits: 1 });
 
+// Laporan lapangan yang hanya mencatat kehadiran (tanpa pekerjaan).
+const isAttendanceReport = (r) =>
+  String(r?.work_type ?? "").trim().toLowerCase() === "kehadiran";
+
 /*
   Segment "on progress" pada satu tahap = segment (SPK + work order) yang sudah
   dikerjakan tahap itu, tapi status terakhirnya belum Finish.
   Mengembalikan jumlah segment dan jumlah SPK yang berbeda.
+  Baris tanpa SPK / work order (mis. laporan kehadiran) otomatis dilewati.
 */
 function onProgress(rows, { spkOf, woOf, statusOf }) {
   const latest = {};
@@ -173,6 +178,7 @@ export default function SpvDashboardView({
 
   /* ================= DONUT STATUS PEKERJAAN ================= */
 
+  // Laporan kehadiran tidak punya status, jadi otomatis tidak ikut terhitung.
   const donut = useMemo(
     () => [
       { label: "Finish", color: "#16a34a", value: fieldReports.filter((r) => r.status === "Finish").length },
@@ -186,13 +192,29 @@ export default function SpvDashboardView({
 
   const activity = useMemo(() => {
     const items = [
-      ...fieldReports.map((r) => ({
-        id: `f-${r.id}`,
-        ts: r.created_at,
-        icon: "bi-clipboard-check",
-        title: `Daily lapangan ${r.crew_code || r.work_order || "-"}`,
-        sub: `${(r.area ?? "-").trim() || "-"} · ${r.status ?? "-"}`,
-      })),
+      ...fieldReports.map((r) => {
+        // Hadir tanpa pekerjaan: tampilkan nama PMCoW dan alasan dari catatan.
+        if (isAttendanceReport(r)) {
+          const name =
+            employeeMap[String(r.batch_pmcow)]?.name ?? r.batch_pmcow ?? "-";
+
+          return {
+            id: `f-${r.id}`,
+            ts: r.created_at,
+            icon: "bi-person-check",
+            title: `Kehadiran ${name}`,
+            sub: r.notes?.trim() || "Hadir tanpa pekerjaan",
+          };
+        }
+
+        return {
+          id: `f-${r.id}`,
+          ts: r.created_at,
+          icon: "bi-clipboard-check",
+          title: `Daily lapangan ${r.crew_code || r.work_order || "-"}`,
+          sub: `${(r.area ?? "-").trim() || "-"} · ${r.status ?? "-"}`,
+        };
+      }),
 
       ...adminReports.map((r) => ({
         id: `a-${r.daily_admin_id}`,
@@ -209,6 +231,7 @@ export default function SpvDashboardView({
       .filter((i) => i.ts)
       .sort((a, b) => new Date(b.ts) - new Date(a.ts))
       .slice(0, 5);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fieldReports, adminReports, employeeMap]);
 
   /* ================= RENDER ================= */

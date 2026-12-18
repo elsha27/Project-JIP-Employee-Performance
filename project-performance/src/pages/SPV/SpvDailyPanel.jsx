@@ -326,24 +326,54 @@ export default function SpvDailyPanel({
     [batchMap, segmentMap],
   );
 
-  return (
-    <>
-      <div className="sp-page-head" style={styles.head}>
-        <div>
-          <h1 className="sp-title">Daftar Daily</h1>
-          <p className="sp-sub">
-            Daily admin dan daily lapangan yang sudah diinput
-          </p>
-        </div>
+return (
+  <>
+    <div className="sp-page-head" style={styles.head}>
+      <div>
+        <h1 className="sp-title">Daftar Daily</h1>
+        <p className="sp-sub">
+          Daily admin dan daily lapangan yang sudah diinput
+        </p>
+      </div>
 
+      <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
+        {/* Tombol Download Template */}
+        <a
+          href="/templates/Import_Daily_Lapangan_Okt_Nov_2026.xlsx"
+          download="Template_Daily_Report.xlsx"
+          style={{
+            ...styles.importButton,
+            textDecoration: "none",
+            display: "inline-flex",
+            alignItems: "center",
+            gap: "6px",
+            backgroundColor: "#198754",
+            padding: "7px 12px",
+            fontSize: "12px",
+            borderRadius: "6px",
+          }}
+        >
+          <i className="bi bi-download"></i>
+          Download Template
+        </a>
+
+        {/* Tombol Import Excel Daily */}
         <button
           type="button"
-          style={styles.importButton}
+          style={{
+            ...styles.importButton,
+            padding: "7px 12px",
+            fontSize: "12px",
+            borderRadius: "6px",
+            gap: "6px",
+          }}
           onClick={() => setModalImport(true)}
         >
-          <i className="bi bi-file-earmark-excel"></i> Import Excel Daily
+          <i className="bi bi-file-earmark-excel"></i>
+          Import Excel Daily
         </button>
       </div>
+    </div>
 
       <div className="sp-card">
         <div className="sp-tabs" role="tablist">

@@ -181,7 +181,6 @@ function assignWorkOrders(pendingKeys, segments) {
   const used = new Set(segments.byWo.keys());
   const result = new Map();
 
-  // Gunakan WO dari Excel jika tersedia dan belum dipakai.
   pendingKeys.forEach((key) => {
     const wo = segments.pending.get(key).work_order;
 
@@ -300,7 +299,6 @@ export default function FieldDailyReportImport({
 
   /* -------------------------------------------------------
      PROSES UTAMA
-     dryRun = true -> hanya pemeriksaan
   ------------------------------------------------------- */
 
   async function run(dryRun) {
@@ -316,8 +314,6 @@ export default function FieldDailyReportImport({
     setSkippedRows([]);
     setPerformance([]);
 
-    // Penampung lokal agar hasil tidak bergantung pada
-    // asynchronous setState React.
     const invalid = [];
     const segmentErrorList = [];
     const skippedRowList = [];
@@ -355,7 +351,6 @@ export default function FieldDailyReportImport({
       let warningCount = 0;
 
       rows.forEach((row, index) => {
-        // Lewati baris yang benar-benar kosong.
         if (
           Object.values(row).every(
             (v) => cleanText(v) === "",
@@ -382,7 +377,6 @@ export default function FieldDailyReportImport({
           return;
         }
 
-        // Simpan nomor baris Excel.
         if (converted.pendingKey) {
           const spec = segments.pending.get(
             converted.pendingKey,
@@ -507,8 +501,6 @@ export default function FieldDailyReportImport({
           .single();
 
         if (error) {
-          // KHUSUS FK SPK:
-          // Lewati segment dan lanjutkan proses berikutnya.
           if (isSpkForeignKeyError(error)) {
             failedSegmentKeys.add(key);
 
@@ -526,7 +518,6 @@ export default function FieldDailyReportImport({
             continue;
           }
 
-          // Error lain tidak boleh diabaikan.
           throw new Error(
             `Gagal membuat segment "${spec.segment_desc}": ${error.message}`,
           );
@@ -564,7 +555,6 @@ export default function FieldDailyReportImport({
           failedSegmentKeys.has(r.pendingKey),
       );
 
-      // Catat setiap baris Excel yang ikut dilewati.
       failedPayloadRows.forEach((r) => {
         const spec = segments.pending.get(r.pendingKey);
 
@@ -589,18 +579,17 @@ export default function FieldDailyReportImport({
           : r.payload.work_order,
       }));
 
-      // Pastikan tidak ada WO kosong untuk segment baru.
       const missingWo = payloads.filter(
-        (p) => p.work_order === null || p.work_order === undefined,
+        (p) =>
+          p.work_order === null ||
+          p.work_order === undefined,
       );
 
       if (missingWo.length) {
         throw new Error(
-          `${missingWo.length} data memiliki work_order kosong. Import dihentikan untuk mencegah data tidak valid.`,
+          `${missingWo.length} data memiliki work_order kosong. Import dihentikan.`,
         );
       }
-
-      /* ---- SIMPAN LAPORAN ERROR ---- */
 
       setSegmentErrors([...segmentErrorList]);
       setSkippedRows([...skippedRowList]);
@@ -641,7 +630,10 @@ export default function FieldDailyReportImport({
         imported += batch.length;
       }
 
-      /* ---- HITUNG PERFORMANCE ---- */
+      /* =====================================================
+         HITUNG PERFORMANCE
+         FILTER BERDASARKAN BATCH PMCOW + CREW
+      ===================================================== */
 
       if (payloads.length > 0) {
         setProgress(
@@ -650,34 +642,51 @@ export default function FieldDailyReportImport({
 
         const periods = new Set(
           payloads.map((p) =>
-            p.report_date.slice(0, 7),
+            String(p.report_date).slice(0, 7),
           ),
         );
 
-        const batches = new Set(
-          payloads.map((p) => p.batch_pmcow),
+        // Batch PMCOW.
+        const pmcowBatches = new Set(
+          payloads
+            .map((p) => p.batch_pmcow)
+            .filter(Boolean)
+            .map(String),
         );
+
+        // Batch seluruh crew.
+        const crewBatches = new Set(
+          payloads.flatMap(
+            (p) => p.crew_batches ?? [],
+          )
+            .filter(Boolean)
+            .map(String),
+        );
+
+        // Gabungkan seluruh batch yang terlibat.
+        const involvedBatches = new Set([
+          ...pmcowBatches,
+          ...crewBatches,
+        ]);
 
         const all = await calculateFieldPerformance();
-
-        const crewNames = new Set(
-          payloads.flatMap((p) => p.crew_names ?? []),
-        );
 
         setPerformance(
           all
             .filter(
               (r) =>
-                periods.has(r.period) &&
-                (
-                  batches.has(r.person_batch) ||
-                  crewNames.has(r.employee_name)
+                periods.has(String(r.period).slice(0, 7)) &&
+                involvedBatches.has(
+                  String(r.person_batch),
                 ),
             )
             .sort(
               (a, b) =>
-                a.period.localeCompare(b.period) ||
-                b.performance_score - a.performance_score,
+                String(a.period).localeCompare(
+                  String(b.period),
+                ) ||
+                Number(b.performance_score ?? 0) -
+                  Number(a.performance_score ?? 0),
             ),
         );
       }
@@ -704,7 +713,6 @@ export default function FieldDailyReportImport({
     } catch (error) {
       console.error("Import error:", error);
 
-      // Pertahankan laporan error walaupun proses berikutnya gagal.
       setErrors([...invalid]);
       setSegmentErrors([...segmentErrorList]);
       setSkippedRows([...skippedRowList]);
@@ -777,14 +785,10 @@ export default function FieldDailyReportImport({
           Sheet <b>{ALIAS_SHEET}</b> (opsional)
           memetakan nama di Excel ke employee_name
           di database.
-
           <br />
-
           Klik <b>Periksa</b> dulu untuk melihat error
           tanpa menulis ke database.
-
           <br />
-
           Jika SPK tidak ditemukan saat membuat segment,
           segment dan daily report terkait akan dilewati.
           Import data lainnya tetap dilanjutkan.
@@ -915,9 +919,7 @@ export default function FieldDailyReportImport({
         segmentErrors.length > 0 ||
         skippedRows.length > 0) && (
         <div style={styles.errorPanel}>
-          <h3>
-            Laporan Error Import
-          </h3>
+          <h3>Laporan Error Import</h3>
 
           <p>
             Berikut data yang tidak dapat diimpor
@@ -948,8 +950,6 @@ export default function FieldDailyReportImport({
           >
             Unduh Laporan Error Excel
           </button>
-
-          {/* ERROR SEGMENT */}
 
           {segmentErrors.length > 0 && (
             <>
@@ -986,8 +986,6 @@ export default function FieldDailyReportImport({
             </>
           )}
 
-          {/* DAILY REPORT DILEWATI */}
-
           {skippedRows.length > 0 && (
             <>
               <h4>Daily Report yang Dilewati</h4>
@@ -1003,35 +1001,18 @@ export default function FieldDailyReportImport({
                       Baris Excel {item.baris_excel}
                     </strong>
 
-                    <p>
-                      Tanggal: {item.tanggal}
-                    </p>
-
-                    <p>
-                      SPK: {item.spk}
-                    </p>
-
-                    <p>
-                      Segment: {item.segment}
-                    </p>
-
-                    <p>
-                      PMCoW: {item.pmcow}
-                    </p>
-
+                    <p>Tanggal: {item.tanggal}</p>
+                    <p>SPK: {item.spk}</p>
+                    <p>Segment: {item.segment}</p>
+                    <p>PMCoW: {item.pmcow}</p>
                     <p>
                       Jenis pekerjaan: {item.jenis_pekerjaan}
                     </p>
-
-                    <p>
-                      {item.masalah}
-                    </p>
+                    <p>{item.masalah}</p>
                   </div>
                 ))}
             </>
           )}
-
-          {/* DATA TIDAK VALID */}
 
           {errors.length > 0 && (
             <>

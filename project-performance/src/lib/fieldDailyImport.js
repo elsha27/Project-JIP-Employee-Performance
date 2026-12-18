@@ -1,7 +1,7 @@
+
 /* =====================================================================
-   LOGIKA IMPORT DAILY REPORT LAPANGAN (fungsi murni, tanpa Supabase)
-   Aturannya meniru form web FieldDailyReport.jsx, sehingga hasil import
-   Excel sama dengan input lewat form.
+   LOGIKA IMPORT DAILY REPORT LAPANGAN
+   Pencarian batch PMCOW dan CREW otomatis dari tabel employees.
    ===================================================================== */
 
 import {
@@ -21,17 +21,28 @@ export const REQUIRED_HEADERS = [
   "status",
 ];
 
-export const WORK_TYPES = ["UTM", "On Plot", "Visual", "Marking Sleeve"];
-export const STATUS_LIST = ["Finish", "Continue", "Revisi"];
+export const WORK_TYPES = [
+  "UTM",
+  "On Plot",
+  "Visual",
+  "Marking Sleeve",
+];
+
+export const STATUS_LIST = [
+  "Finish",
+  "Continue",
+  "Revisi",
+];
 
 /* ---------------- TEKS & ANGKA ---------------- */
 
 export const cleanText = (v) =>
-  v === null || v === undefined ? "" : String(v).replace(/\s+/g, " ").trim();
+  v === null || v === undefined
+    ? ""
+    : String(v).replace(/\s+/g, " ").trim();
 
 export const isEmpty = (v) => cleanText(v) === "";
 
-// "Rahmadani." / "  RAHMADANI " -> "rahmadani"
 export const normName = (v) =>
   cleanText(v)
     .toLowerCase()
@@ -39,20 +50,22 @@ export const normName = (v) =>
     .replace(/\s+/g, " ")
     .trim();
 
-// Segment: abaikan spasi, huruf besar-kecil, variasi strip dan tanda kutip.
 export const normSegment = (v) =>
   cleanText(v)
     .normalize("NFKC")
     .toLowerCase()
-    .replace(/[\u200B-\u200F\u2060\uFEFF]/g, "") // karakter tak terlihat
-    .replace(/[\u2010-\u2015\u2212]/g, "-") // semua jenis strip
-    .replace(/[\u2018\u2019\u2032]/g, "'") // kutip tunggal
-    .replace(/[\u201C\u201D\u2033]|''/g, '"') // tanda inci
+    .replace(/[\u200B-\u200F\u2060\uFEFF]/g, "")
+    .replace(/[\u2010-\u2015\u2212]/g, "-")
+    .replace(/[\u2018\u2019\u2032]/g, "'")
+    .replace(/[\u201C\u201D\u2033]|''/g, '"')
     .replace(/\s+/g, "");
 
 export function parseNumber(value) {
   if (isEmpty(value)) return null;
-  if (typeof value === "number") return Number.isFinite(value) ? value : null;
+
+  if (typeof value === "number") {
+    return Number.isFinite(value) ? value : null;
+  }
 
   let text = cleanText(value).replace(/\s/g, "");
 
@@ -66,6 +79,7 @@ export function parseNumber(value) {
   }
 
   const n = Number(text);
+
   return Number.isFinite(n) ? n : null;
 }
 
@@ -74,24 +88,45 @@ const pad2 = (n) => String(n).padStart(2, "0");
 export function parseDate(value) {
   if (isEmpty(value)) return null;
 
-  if (value instanceof Date && !Number.isNaN(value.getTime())) {
-    return `${value.getFullYear()}-${pad2(value.getMonth() + 1)}-${pad2(value.getDate())}`;
+  if (
+    value instanceof Date &&
+    !Number.isNaN(value.getTime())
+  ) {
+    return `${value.getFullYear()}-${pad2(
+      value.getMonth() + 1
+    )}-${pad2(value.getDate())}`;
   }
 
   if (typeof value === "number") {
-    // Serial tanggal Excel (hari sejak 1899-12-30).
-    const d = new Date(Date.UTC(1899, 11, 30) + Math.floor(value) * 86400000);
-    return `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())}`;
+    const d = new Date(
+      Date.UTC(1899, 11, 30) +
+        Math.floor(value) * 86400000
+    );
+
+    return `${d.getUTCFullYear()}-${pad2(
+      d.getUTCMonth() + 1
+    )}-${pad2(d.getUTCDate())}`;
   }
 
   const text = cleanText(value);
 
-  if (/^\d{4}-\d{2}-\d{2}/.test(text)) return text.slice(0, 10);
+  if (/^\d{4}-\d{2}-\d{2}/.test(text)) {
+    return text.slice(0, 10);
+  }
 
-  const m = text.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
+  const m = text.match(
+    /^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/
+  );
+
   if (m) {
     const [, d, mo, y] = m;
-    const date = new Date(Number(y), Number(mo) - 1, Number(d));
+
+    const date = new Date(
+      Number(y),
+      Number(mo) - 1,
+      Number(d)
+    );
+
     if (
       date.getFullYear() !== Number(y) ||
       date.getMonth() !== Number(mo) - 1 ||
@@ -99,6 +134,7 @@ export function parseDate(value) {
     ) {
       return null;
     }
+
     return `${y}-${pad2(mo)}-${pad2(d)}`;
   }
 
@@ -110,23 +146,32 @@ export function parseTime(value) {
 
   if (typeof value === "number") {
     const total = Math.round((value % 1) * 86400);
+
     return `${pad2(Math.floor(total / 3600) % 24)}:${pad2(
-      Math.floor((total % 3600) / 60),
+      Math.floor((total % 3600) / 60)
     )}:${pad2(total % 60)}`;
   }
 
-  const m = cleanText(value).match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
+  const m = cleanText(value).match(
+    /^(\d{1,2}):(\d{2})(?::(\d{2}))?$/
+  );
+
   if (!m) return null;
 
-  const [h, mi, s] = [Number(m[1]), Number(m[2]), Number(m[3] ?? 0)];
+  const [h, mi, s] = [
+    Number(m[1]),
+    Number(m[2]),
+    Number(m[3] ?? 0),
+  ];
+
   if (h > 23 || mi > 59 || s > 59) return null;
 
   return `${pad2(h)}:${pad2(mi)}:${pad2(s)}`;
 }
 
-// Sama dengan form: Sabtu / Minggu = overtime.
 export const isWeekend = (iso) => {
   const day = new Date(`${iso}T12:00:00`).getDay();
+
   return day === 0 || day === 6;
 };
 
@@ -142,7 +187,9 @@ export function splitNames(value) {
     .filter(Boolean)
     .forEach((name) => {
       const key = normName(name);
+
       if (!key || seen.has(key)) return;
+
       seen.add(key);
       result.push(name);
     });
@@ -150,68 +197,117 @@ export function splitNames(value) {
   return result;
 }
 
-// aliasRows: [{ nama_di_excel, nama_di_database }]
-export function buildPeopleIndex(employees, aliasRows = []) {
+/* ---------------- INDEX KARYAWAN ---------------- */
+
+export function buildPeopleIndex(
+  employees,
+  aliasRows = []
+) {
   const alias = new Map();
 
   aliasRows.forEach((row) => {
     const from = normName(row.nama_di_excel);
     const to = normName(row.nama_di_database);
-    if (from && to) alias.set(from, to);
+
+    if (from && to) {
+      alias.set(from, to);
+    }
   });
 
   const list = employees
-    .filter((e) => cleanText(e.employee_name) && cleanText(e.no_batch))
+    .filter(
+      (e) =>
+        cleanText(e.employee_name) &&
+        cleanText(e.no_batch)
+    )
     .map((e) => ({
       no_batch: cleanText(e.no_batch),
       employee_name: cleanText(e.employee_name),
-      employee_position: cleanText(e.employee_position).toUpperCase(),
+      employee_position: cleanText(
+        e.employee_position
+      ).toUpperCase(),
       norm: normName(e.employee_name),
       words: normName(e.employee_name).split(" "),
     }));
 
-  return { alias, list, cache: new Map() };
+  return {
+    alias,
+    list,
+    cache: new Map(),
+  };
 }
 
-/*
- * Mencari karyawan dari nama di Excel.
- *   1. alias_nama  2. nama persis  3. nama depan/singkatan yang unik.
- * pmcow = true -> utamakan posisi PMCOW; false -> utamakan CREW / PMCOW.
- */
-export function resolvePerson(index, rawName, { pmcow = false } = {}) {
-  const cacheKey = `${pmcow ? "P" : "C"}|${normName(rawName)}`;
-  if (index.cache.has(cacheKey)) return index.cache.get(cacheKey);
+/* ---------------- RESOLVE PERSON ---------------- */
+
+export function resolvePerson(
+  index,
+  rawName,
+  { pmcow = false } = {}
+) {
+  const cacheKey = `${pmcow ? "P" : "C"}|${normName(
+    rawName
+  )}`;
+
+  if (index.cache.has(cacheKey)) {
+    return index.cache.get(cacheKey);
+  }
 
   const result = (() => {
-    const query = index.alias.get(normName(rawName)) ?? normName(rawName);
-    if (!query) return { error: "nama kosong" };
+    const query =
+      index.alias.get(normName(rawName)) ??
+      normName(rawName);
+
+    if (!query) {
+      return { error: "nama kosong" };
+    }
 
     const preferred = index.list.filter((e) =>
-      pmcow ? e.employee_position === "PMCOW" : ["CREW", "PMCOW"].includes(e.employee_position),
+      pmcow
+        ? e.employee_position === "PMCOW"
+        : ["CREW", "PMCOW"].includes(
+            e.employee_position
+          )
     );
 
-    const exact = (pool) => pool.filter((e) => e.norm === query);
+    const exact = (pool) =>
+      pool.filter((e) => e.norm === query);
+
     const loose = (pool) => {
       const words = query.split(" ");
+
       return pool.filter((e) =>
-        words.every((w) => e.words.some((ew) => ew.startsWith(w))),
+        words.every((w) =>
+          e.words.some((ew) => ew.startsWith(w))
+        )
       );
     };
 
     for (const pool of [preferred, index.list]) {
-      const e1 = exact(pool);
-      if (e1.length === 1) return { employee: e1[0] };
-      if (e1.length > 1) {
-        return { error: `${rawName} (ganda: ${e1.map((e) => e.employee_name).join(" / ")})` };
+      const matches = exact(pool);
+
+      if (matches.length === 1) {
+        return { employee: matches[0] };
+      }
+
+      if (matches.length > 1) {
+        return {
+          error: `${rawName} (ganda: ${matches
+            .map((e) => e.employee_name)
+            .join(" / ")})`,
+        };
       }
     }
 
     for (const pool of [preferred, index.list]) {
-      const e2 = loose(pool);
-      if (e2.length === 1) return { employee: e2[0] };
-      if (e2.length > 1) {
+      const matches = loose(pool);
+
+      if (matches.length === 1) {
+        return { employee: matches[0] };
+      }
+
+      if (matches.length > 1) {
         return {
-          error: `${rawName} (ambigu: ${e2
+          error: `${rawName} (ambigu: ${matches
             .slice(0, 4)
             .map((e) => e.employee_name)
             .join(" / ")}) -> isi sheet alias_nama`,
@@ -219,10 +315,13 @@ export function resolvePerson(index, rawName, { pmcow = false } = {}) {
       }
     }
 
-    return { error: `${rawName} (tidak ada di tabel employees) -> isi sheet alias_nama` };
+    return {
+      error: `${rawName} (tidak ada di tabel employees) -> isi sheet alias_nama`,
+    };
   })();
 
   index.cache.set(cacheKey, result);
+
   return result;
 }
 
@@ -234,39 +333,65 @@ export function buildSegmentIndex(segments) {
 
   segments.forEach((s) => {
     const spk = String(s.spk_number);
-    if (!bySpk.has(spk)) bySpk.set(spk, []);
+
+    if (!bySpk.has(spk)) {
+      bySpk.set(spk, []);
+    }
+
     bySpk.get(spk).push(s);
     byWo.set(String(s.work_order), s);
   });
 
-  return { bySpk, byWo, pending: new Map() };
+  return {
+    bySpk,
+    byWo,
+    pending: new Map(),
+  };
 }
 
-// Mengembalikan { segment } | { pendingKey } | { error }
-export function resolveSegment(index, { spk, name, workOrder, area, autoCreate }) {
+export function resolveSegment(
+  index,
+  { spk, name, workOrder, area, autoCreate }
+) {
   const list = index.bySpk.get(String(spk)) ?? [];
   const wanted = normSegment(name);
 
-  // Nama yang sama pada SPK yang sama dipakai lagi.
   const byName = wanted
-    ? list.find((s) => normSegment(s.segment_desc) === wanted)
+    ? list.find(
+        (s) =>
+          normSegment(s.segment_desc) === wanted
+      )
     : null;
-  if (byName) return { segment: byName };
+
+  if (byName) {
+    return { segment: byName };
+  }
 
   if (workOrder) {
     const byWo = index.byWo.get(String(workOrder));
-    if (byWo && String(byWo.spk_number) === String(spk)) return { segment: byWo };
+
+    if (
+      byWo &&
+      String(byWo.spk_number) === String(spk)
+    ) {
+      return { segment: byWo };
+    }
   }
 
-  if (!wanted) return { error: "segment kosong" };
+  if (!wanted) {
+    return { error: "segment kosong" };
+  }
 
   if (!autoCreate) {
     return {
-      error: `Segment "${cleanText(name)}" tidak ditemukan pada SPK ${spk}`,
+      error: `Segment "${cleanText(
+        name
+      )}" tidak ditemukan pada SPK ${spk}`,
     };
   }
 
   const key = `${spk}|${wanted}`;
+
   if (!index.pending.has(key)) {
     index.pending.set(key, {
       spk_number: Number(spk),
@@ -278,94 +403,215 @@ export function resolveSegment(index, { spk, name, workOrder, area, autoCreate }
   return { pendingKey: key };
 }
 
-/* ---------------- KONVERSI SATU BARIS ---------------- */
+/* ---------------- CONVERT ROW ---------------- */
 
-export function convertRow(row, { people, segments, onPlotAutoCreate, autoCreate }) {
+export function convertRow(
+  row,
+  {
+    people,
+    segments,
+    onPlotAutoCreate,
+    autoCreate,
+  }
+) {
   const errors = [];
   const warnings = [];
 
   const reportDate = parseDate(row.report_date);
-  if (!reportDate) errors.push("Tanggal tidak valid");
 
-  /* --- PMCoW & crew (nama pertama = PMCoW) --- */
+  if (!reportDate) {
+    errors.push("Tanggal tidak valid");
+  }
+
+  /* --- PMCoW dan CREW --- */
+
   const names = splitNames(row.crew);
+
   let pmcow = null;
+
   const crewNames = [];
+  const crewBatches = [];
 
   if (names.length === 0) {
-    errors.push("Kolom crew kosong (nama pertama = PMCoW)");
+    errors.push(
+      "Kolom crew kosong (nama pertama = PMCoW)"
+    );
   } else {
-    const lead = resolvePerson(people, names[0], { pmcow: true });
-    if (lead.error) errors.push(`PMCoW: ${lead.error}`);
-    else {
+    const lead = resolvePerson(
+      people,
+      names[0],
+      { pmcow: true }
+    );
+
+    if (lead.error) {
+      errors.push(`PMCoW: ${lead.error}`);
+    } else {
       pmcow = lead.employee;
+
       if (pmcow.employee_position !== "PMCOW") {
-        warnings.push(`PMCoW "${pmcow.employee_name}" berposisi ${pmcow.employee_position || "-"} di tabel employees`);
+        warnings.push(
+          `PMCoW "${pmcow.employee_name}" berposisi ${pmcow.employee_position || "-"} di tabel employees`
+        );
       }
     }
 
     const unknown = [];
+
     names.slice(1).forEach((name) => {
-      const person = resolvePerson(people, name, { pmcow: false });
+      const person = resolvePerson(
+        people,
+        name,
+        { pmcow: false }
+      );
+
       if (person.error) {
         unknown.push(person.error);
         return;
       }
-      if (pmcow && person.employee.no_batch === pmcow.no_batch) return;
-      if (!crewNames.includes(person.employee.employee_name)) {
-        crewNames.push(person.employee.employee_name);
+
+      const employee = person.employee;
+
+      // PMCOW tidak dimasukkan sebagai anggota crew kedua kali.
+      if (
+        pmcow &&
+        employee.no_batch === pmcow.no_batch
+      ) {
+        return;
+      }
+
+      // Nama dan batch harus tetap berpasangan.
+      if (!crewBatches.includes(employee.no_batch)) {
+        crewNames.push(employee.employee_name);
+        crewBatches.push(employee.no_batch);
       }
     });
 
-    if (unknown.length) errors.push(`Crew: ${unknown.join("; ")}`);
+    if (unknown.length) {
+      errors.push(`Crew: ${unknown.join("; ")}`);
+    }
   }
 
-  /* --- jenis pekerjaan --- */
+  /* --- JENIS PEKERJAAN --- */
+
   const workType = WORK_TYPES.find(
-    (t) => normName(t) === normName(row.work_type),
+    (t) => normName(t) === normName(row.work_type)
   );
-  if (!workType) errors.push(`work_type tidak valid: "${cleanText(row.work_type)}"`);
+
+  if (!workType) {
+    errors.push(
+      `work_type tidak valid: "${cleanText(
+        row.work_type
+      )}"`
+    );
+  }
 
   const category = getWorkCategory(workType);
+
   const isOnPlot = workType === "On Plot";
-  const isJobType = workType === "UTM" || workType === "On Plot";
+
+  const isJobType =
+    workType === "UTM" ||
+    workType === "On Plot";
 
   /* --- SPK --- */
+
   const spk = parseNumber(row.spk_no);
-  if (spk === null) errors.push("spk_no kosong / bukan angka");
 
-  /* --- status --- */
+  if (spk === null) {
+    errors.push("spk_no kosong / bukan angka");
+  }
+
+  /* --- STATUS --- */
+
   const rawStatus = normName(row.status);
-  const statusMap = { finish: "Finish", continue: "Continue", revisi: "Revisi", next: "Continue" };
-  const status = statusMap[rawStatus] ?? null;
-  if (!status) errors.push(`status tidak valid: "${cleanText(row.status)}"`);
 
-  /* --- angka --- */
-  const job = isJobType ? parseNumber(row.job) : null;
-  if (isJobType && !isEmpty(row.job) && job === null) errors.push("job bukan angka");
-  if (job !== null && job < 0) errors.push("job negatif");
+  const statusMap = {
+    finish: "Finish",
+    continue: "Continue",
+    revisi: "Revisi",
+    next: "Continue",
+  };
+
+  const status = statusMap[rawStatus] ?? null;
+
+  if (!status) {
+    errors.push(
+      `status tidak valid: "${cleanText(row.status)}"`
+    );
+  }
+
+  /* --- ANGKA --- */
+
+  const job = isJobType
+    ? parseNumber(row.job)
+    : null;
+
+  if (
+    isJobType &&
+    !isEmpty(row.job) &&
+    job === null
+  ) {
+    errors.push("job bukan angka");
+  }
+
+  if (job !== null && job < 0) {
+    errors.push("job negatif");
+  }
 
   const startJoint = parseNumber(row.start_joint);
   const endJoint = parseNumber(row.end_joint);
-  if (startJoint !== null && endJoint !== null && endJoint < startJoint) {
-    errors.push("joint akhir lebih kecil dari joint awal");
+
+  if (
+    startJoint !== null &&
+    endJoint !== null &&
+    endJoint < startJoint
+  ) {
+    errors.push(
+      "joint akhir lebih kecil dari joint awal"
+    );
   }
 
   const length = parseNumber(row.total_length) ?? 0;
-  if (length < 0) errors.push("total_length negatif");
-  if ((category === "visual" || category === "marking") && !(length > 0)) {
-    warnings.push("Panjang kosong: poin Visual / Marking Sleeve = 0");
+
+  if (length < 0) {
+    errors.push("total_length negatif");
   }
+
+  if (
+    (category === "visual" ||
+      category === "marking") &&
+    !(length > 0)
+  ) {
+    warnings.push(
+      "Panjang kosong: poin Visual / Marking Sleeve = 0"
+    );
+  }
+
+  /* --- WAKTU --- */
 
   const workStart = parseTime(row.work_start);
   const workEnd = parseTime(row.work_end);
-  if (!isEmpty(row.work_start) && !workStart) errors.push("work_start tidak valid");
-  if (!isEmpty(row.work_end) && !workEnd) errors.push("work_end tidak valid");
-  if (workStart && workEnd && workEnd <= workStart) {
-    errors.push("work_end harus lebih besar dari work_start");
+
+  if (!isEmpty(row.work_start) && !workStart) {
+    errors.push("work_start tidak valid");
   }
 
-  /* --- segment / work_order / area --- */
+  if (!isEmpty(row.work_end) && !workEnd) {
+    errors.push("work_end tidak valid");
+  }
+
+  if (
+    workStart &&
+    workEnd &&
+    workEnd <= workStart
+  ) {
+    errors.push(
+      "work_end harus lebih besar dari work_start"
+    );
+  }
+
+  /* --- SEGMENT --- */
+
   let segment = null;
   let pendingKey = null;
 
@@ -375,49 +621,97 @@ export function convertRow(row, { people, segments, onPlotAutoCreate, autoCreate
       name: row.segment,
       workOrder: parseNumber(row.work_order),
       area: row.area,
-      autoCreate: isOnPlot ? onPlotAutoCreate : autoCreate,
+      autoCreate: isOnPlot
+        ? onPlotAutoCreate
+        : autoCreate,
     });
 
-    if (found.error) errors.push(found.error);
-    else if (found.segment) segment = found.segment;
-    else pendingKey = found.pendingKey;
+    if (found.error) {
+      errors.push(found.error);
+    } else if (found.segment) {
+      segment = found.segment;
+    } else {
+      pendingKey = found.pendingKey;
+    }
   }
 
   const areaInput = cleanText(row.area);
+
   const area = isOnPlot
     ? areaInput || segment?.location || "-"
-    : cleanText(segment?.location) || areaInput || "-";
+    : cleanText(segment?.location) ||
+      areaInput ||
+      "-";
+
+  /* --- PAYLOAD --- */
 
   const payload = {
     report_date: reportDate,
+
     batch_pmcow: pmcow?.no_batch ?? null,
-    crew_code: isEmpty(row.crew_code) ? null : cleanText(row.crew_code),
-    permit_no: isEmpty(row.permit_no) ? null : cleanText(row.permit_no),
-    work_order: segment ? Number(segment.work_order) : null,
+
+    crew_code: isEmpty(row.crew_code)
+      ? null
+      : cleanText(row.crew_code),
+
+    permit_no: isEmpty(row.permit_no)
+      ? null
+      : cleanText(row.permit_no),
+
+    work_order: segment
+      ? Number(segment.work_order)
+      : null,
+
     area,
     spk_no: spk,
     work_type: workType ?? null,
     work_start: workStart,
     work_end: workEnd,
-    overtime: reportDate ? isWeekend(reportDate) : false,
-    notes: isEmpty(row.notes) ? null : cleanText(row.notes),
+
+    overtime: reportDate
+      ? isWeekend(reportDate)
+      : false,
+
+    notes: isEmpty(row.notes)
+      ? null
+      : cleanText(row.notes),
+
+    // Nama anggota crew.
     crew_names: crewNames,
-    // Visual & Marking Sleeve tidak memakai job (dihitung dari panjang).
+
+    // Batch dicari otomatis dari employees.
+    // Urutan harus sama dengan crew_names.
+    crew_batches: crewBatches,
+
     job: isJobType ? job : null,
+
     start_joint: startJoint,
     end_joint: endJoint,
+
     total_joints:
-      isJobType && startJoint !== null && endJoint !== null
-        ? Math.max(0, endJoint - startJoint + 1)
+      isJobType &&
+      startJoint !== null &&
+      endJoint !== null
+        ? Math.max(
+            0,
+            endJoint - startJoint + 1
+          )
         : 0,
+
     total_length: Number(length.toFixed(2)),
+
     status,
   };
 
-  return { payload, errors, warnings, pendingKey };
+  return {
+    payload,
+    errors,
+    warnings,
+    pendingKey,
+  };
 }
 
-/* ---------------- KUNCI DUPLIKAT ---------------- */
+/* ---------------- DUPLIKAT ---------------- */
 
 export const duplicateKey = (p) =>
   JSON.stringify([
@@ -427,17 +721,30 @@ export const duplicateKey = (p) =>
     Number(p.work_order) || 0,
     normName(p.work_type),
     Number(p.job) || 0,
-    p.start_joint === null || p.start_joint === undefined ? null : Number(p.start_joint),
-    p.end_joint === null || p.end_joint === undefined ? null : Number(p.end_joint),
+    p.start_joint === null ||
+    p.start_joint === undefined
+      ? null
+      : Number(p.start_joint),
+    p.end_joint === null ||
+    p.end_joint === undefined
+      ? null
+      : Number(p.end_joint),
     Number(Number(p.total_length || 0).toFixed(2)),
     normName(p.status),
   ]);
 
-// Baris identik di Excel tetap diimpor sebanyak jumlahnya; yang dilewati
-// hanya sebanyak yang SUDAH ADA di database (aman jika file diimpor ulang).
-export function filterAgainstExisting(rows, existingKeys) {
+export function filterAgainstExisting(
+  rows,
+  existingKeys
+) {
   const existing = new Map();
-  existingKeys.forEach((k) => existing.set(k, (existing.get(k) ?? 0) + 1));
+
+  existingKeys.forEach((k) => {
+    existing.set(
+      k,
+      (existing.get(k) ?? 0) + 1
+    );
+  });
 
   const fresh = [];
   let skipped = 0;
@@ -455,7 +762,10 @@ export function filterAgainstExisting(rows, existingKeys) {
     fresh.push(row);
   });
 
-  return { fresh, skipped };
+  return {
+    fresh,
+    skipped,
+  };
 }
 
 export { parseJob };

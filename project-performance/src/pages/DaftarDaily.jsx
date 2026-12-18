@@ -1,4 +1,3 @@
-
 import { useState, useEffect, useMemo, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import Header from "../components/header";
@@ -43,6 +42,16 @@ const fmtDateTime = (ts) =>
 const hhmm = (t) => (t ? String(t).slice(0, 5) : "");
 
 const normalizeWorkOrder = (value) => String(value ?? "").trim();
+
+// Jenis kerja khusus pada daily lapangan.
+const isAttendanceRow = (r) =>
+  String(r?.work_type ?? "").trim().toLowerCase() === "kehadiran";
+
+// Jumlah job: kosong untuk laporan kehadiran.
+const jobOf = (r) => {
+  if (isAttendanceRow(r)) return "";
+  return r.job ?? 0;
+};
 
 // =====================================================
 // FUNGSI FILTER
@@ -259,14 +268,22 @@ const fieldColumns = (batchMap, segmentMap) => [
     key: "area",
     label: "Area",
     type: "text",
-    get: (r) => (r.area ?? "").trim(),
+    // Baris kehadiran menyimpan "-" sebagai area, tidak perlu ditampilkan.
+    get: (r) => {
+      const area = (r.area ?? "").trim();
+      return isAttendanceRow(r) && area === "-" ? "" : area;
+    },
   },
   {
     key: "segments",
     label: "Nomor Segment",
     type: "text",
     get: (r) => {
+      if (isAttendanceRow(r)) return "";
+
       const key = normalizeWorkOrder(r.work_order);
+      if (!key) return "-";
+
       const list = segmentMap[key] ?? [];
 
       if (list.length === 0) return "-";
@@ -307,25 +324,27 @@ const fieldColumns = (batchMap, segmentMap) => [
     key: "job",
     label: "Jumlah Job",
     type: "number",
-    get: (r) => r.job ?? 0,
+    get: (r) => jobOf(r),
   },
   {
     key: "total_joints",
     label: "Total Joint",
     type: "number",
-    get: (r) => r.total_joints ?? 0,
+    get: (r) => (isAttendanceRow(r) ? "" : (r.total_joints ?? 0)),
   },
   {
     key: "total_length",
     label: "Total Panjang",
     type: "number",
-    get: (r) => (r.total_length == null ? "" : Number(r.total_length)),
+    get: (r) =>
+      isAttendanceRow(r) || r.total_length == null
+        ? ""
+        : Number(r.total_length),
   },
   {
     key: "notes",
     label: "Catatan",
     type: "text",
-    filter: false,
     get: (r) => r.notes ?? "",
   },
   {
@@ -591,7 +610,10 @@ function DataTable({ columns, rows, emptyText }) {
               </tr>
             ) : (
               pageRows.map((r, idx) => (
-                <tr key={r.daily_admin_id ?? r.id ?? idx}>
+                <tr
+                  key={r.daily_admin_id ?? r.id ?? idx}
+                  className={isAttendanceRow(r) ? "dl-row-attendance" : undefined}
+                >
                   <td className="dl-no">
                     {(current - 1) * PAGE_SIZE + idx + 1}
                   </td>
@@ -600,7 +622,10 @@ function DataTable({ columns, rows, emptyText }) {
                     const v = c.render ? c.render(r) : c.get(r);
 
                     return (
-                      <td key={c.key}>
+                      <td
+                        key={c.key}
+                        className={c.key === "notes" ? "dl-notes" : undefined}
+                      >
                         {v === "" || v == null ? "-" : v}
                       </td>
                     );
@@ -704,9 +729,6 @@ function DaftarDaily() {
       setFieldRows(fld.data ?? []);
       setEmployees(emp.data ?? []);
       setSegments(seg.data ?? []);
-
-      console.log("DATA SEGMENTS:", seg.data);
-      console.log("DATA FIELD REPORTS:", fld.data);
     } catch (err) {
       console.error("Gagal memuat daftar daily:", err);
       setError(err.message || "Terjadi kesalahan saat memuat data.");
@@ -788,8 +810,6 @@ function DaftarDaily() {
     Object.keys(map).forEach((key) => {
       map[key].sort((a, b) => Number(a.no_segment) - Number(b.no_segment));
     });
-
-    console.log("SEGMENT MAP:", map);
 
     return map;
   }, [segments]);
@@ -1006,6 +1026,16 @@ function DaftarDaily() {
           text-align: left;
           vertical-align: top;
           white-space: nowrap;
+        }
+
+        .dl-table td.dl-notes {
+          white-space: normal;
+          min-width: 220px;
+          max-width: 320px;
+        }
+
+        .dl-row-attendance td {
+          background: #fffbeb;
         }
 
         .dl-table thead th {
