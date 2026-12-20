@@ -820,7 +820,7 @@ export function DailyTables({ tab, officeRows = [], fieldRows = [], employees = 
   );
 }
 
-// export const countDailyGroups = (officeRows, role) => groupDailyRows(officeRows, role).length;
+export const countDailyGroups = (officeRows, role) => groupDailyRows(officeRows, role).length;
 
 export function DailyTableStyles() {
   return (

@@ -8,8 +8,15 @@ import {
   DailyTables,
   DailyTableStyles,
   DataTable,
-  countDailyGroups,
 } from "./DailyTables";
+
+// jumlah daily per peran: satu karyawan + satu tanggal = satu daily
+const countDailyGroups = (rows, role) =>
+  new Set(
+    rows
+      .filter((r) => String(r.report_role ?? "ADMIN").toUpperCase() === role)
+      .map((r) => `${r.no_batch}|${String(r.report_date ?? "").slice(0, 10)}`),
+  ).size;
 
 const PAGE_SIZE = 1000;
 
@@ -688,6 +695,11 @@ export default function ReviewerPage() {
                     renderDetail={(r) => renderSpkDetail(r)}
                   />
                   <DailyTableStyles />
+                  <p className="reviewer-legend">
+                    Lapangan Finish berarti segment sedang di <strong>Admin</strong>;
+                    Admin Finish berarti sedang di <strong>Drafter</strong>; Drafter
+                    Finish berarti <strong>Segment finish</strong>.
+                  </p>
                 </div>
               )}
             </>

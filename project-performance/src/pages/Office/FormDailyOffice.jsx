@@ -232,6 +232,8 @@ function FormDailyOffice() {
   const [myRanges, setMyRanges] = useState({});
   // segment marking sleeve (dari work_type lapangan) per (SPK + work order)
   const [fieldMarking, setFieldMarking] = useState({});
+  // segment yang sudah Finish di daily Admin (syarat Drafter boleh menginput segment itu)
+  const [adminFinished, setAdminFinished] = useState({});
 
   useEffect(() => {
     const fetchData = async () => {
@@ -303,6 +305,26 @@ function FormDailyOffice() {
         setFieldJoints(map);
         setFieldFinished(finished);
         setFieldMarking(marking);
+      }
+
+      // Segment yang sudah Finish dari Admin
+      const { data: adminDone, error: adminDoneError } = await fetchAll(() =>
+        supabase
+          .from("daily_report_office")
+          .select("spk_number, work_order")
+          .eq("report_role", "ADMIN")
+          .ilike("status_report", "finish")
+          .not("work_order", "is", null)
+          .order("daily_admin_id"),
+      );
+      if (adminDoneError) {
+        console.error("Gagal mengambil status Finish admin:", adminDoneError.message);
+      } else {
+        const done = {};
+        (adminDone ?? []).forEach((r) => {
+          done[fieldKey(r.spk_number, r.work_order)] = true;
+        });
+        setAdminFinished(done);
       }
 
       // Mengambil data karyawan yang sedang login
@@ -437,6 +459,11 @@ function FormDailyOffice() {
     reportRole === "ADMIN" &&
     Boolean(spkId && segmentId) &&
     fieldMarking[fieldKey(spkId, segmentId)] === true;
+
+  // Drafter hanya boleh menginput segment yang sudah Finish dari Admin
+  const canWorkSegment = (spkId, segmentId) =>
+    reportRole !== "DRAFTER" ||
+    adminFinished[fieldKey(spkId, segmentId)] === true;
 
   // segment marking sleeve (semua peran): memunculkan input spot
   const isMarkingSegment = (spkId, segmentId) =>
@@ -593,6 +620,10 @@ function FormDailyOffice() {
         }
         if (!s.status) {
           return "Pilih status pada setiap segment.";
+        }
+
+        if (!canWorkSegment(b.spkId, s.segmentId)) {
+          return "Drafter hanya bisa menginput segment yang sudah Finish dari Admin.";
         }
 
         const max = fieldJoints[fieldKey(b.spkId, s.segmentId)];
@@ -904,7 +935,8 @@ function FormDailyOffice() {
               {spkBlocks.map((block, i) => {
                 const segmentOptions = segmentList.filter(
                   (segment) =>
-                    String(segment.spk_number) === String(block.spkId),
+                    String(segment.spk_number) === String(block.spkId) &&
+                    canWorkSegment(block.spkId, segment.work_order),
                 );
                 // SPK dipilih -> segment & detail di bawahnya wajib.
                 // SPK kosong -> detail dinonaktifkan dan tidak disimpan.
@@ -1026,6 +1058,19 @@ function FormDailyOffice() {
                                   label: `${segment.no_segment}. ${segment.segment_desc}`,
                                 }))}
                               />
+                              {reportRole === "DRAFTER" && spkChosen && (
+                                <small
+                                  style={{
+                                    display: "block",
+                                    marginTop: 4,
+                                    opacity: 0.75,
+                                  }}
+                                >
+                                  {segmentOptions.length === 0
+                                    ? "Belum ada segment pada SPK ini yang Finish dari Admin."
+                                    : "Hanya segment yang sudah Finish dari Admin yang bisa dipilih."}
+                                </small>
+                              )}
                               {seg.segmentId && (
                                 <small
                                   style={{
