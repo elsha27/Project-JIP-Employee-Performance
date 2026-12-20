@@ -394,7 +394,7 @@ function FieldPerformance({ employeeMap = {}, onRefreshKey = 0 }) {
 
               <div className="sp-perf-summary">
                 <div>
-                  <small>Jumlah personel</small>
+                  <small>Jumlah karyawan</small>
                   <strong>{summary.count}</strong>
                 </div>
 
@@ -557,7 +557,7 @@ function FieldPerformance({ employeeMap = {}, onRefreshKey = 0 }) {
 
               <div className="sp-perf-summary">
                 <div>
-                  <small>Jumlah personel</small>
+                  <small>Jumlah karyawan</small>
                   <strong>{cumulativeSummary.count}</strong>
                 </div>
 

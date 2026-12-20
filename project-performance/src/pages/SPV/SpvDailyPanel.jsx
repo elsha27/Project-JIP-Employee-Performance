@@ -1,4 +1,6 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+// Sesuaikan path ini dengan lokasi supabase di project Anda
+import { supabase } from "../../lib/supabase";
 // Sesuaikan path ini dengan lokasi FieldDailyReportImport di project Anda
 import FieldDailyReportImport from "../Field/FieldDailyReportImport";
 import DataTable, {
@@ -8,7 +10,70 @@ import DataTable, {
   hhmm,
 } from "./SpvDataTable";
 
-const adminColumns = (batchMap) => [
+/* Baca SEMUA baris (Supabase hanya memberi 1000 baris per request, jadi dibaca per halaman).
+   buildQuery harus mengembalikan query BARU tiap dipanggil dan memakai .order() pada kolom tetap. */
+const fetchAllRows = async (buildQuery) => {
+  const pageSize = 1000;
+  const all = [];
+  for (let from = 0; ; from += pageSize) {
+    const { data, error } = await buildQuery().range(from, from + pageSize - 1);
+    if (error) throw error;
+    all.push(...(data ?? []));
+    if (!data || data.length < pageSize) break;
+  }
+  return all;
+};
+
+/* Satu pengiriman daily (karyawan + peran + tanggal) menjadi satu baris;
+   rincian SPK / segment / joint / spot ada di dropdown detail. */
+const groupDailyRows = (rows, role) => {
+  const groups = new Map();
+  rows
+    .filter((r) => String(r.report_role ?? "ADMIN").toUpperCase() === role)
+    .forEach((r) => {
+      const key = `${r.no_batch}|${String(r.report_date ?? "").slice(0, 10)}`;
+      if (!groups.has(key)) {
+        groups.set(key, {
+          key,
+          no_batch: r.no_batch,
+          report_date: r.report_date,
+          clock_in: r.clock_in,
+          clock_out: r.clock_out,
+          created_at: r.created_at,
+          items: [],
+          others: [],
+        });
+      }
+      const g = groups.get(key);
+      if (r.created_at && (!g.created_at || r.created_at > g.created_at)) g.created_at = r.created_at;
+      if (r.work_order != null || r.spk_number != null) g.items.push(r);
+      if (r.notes_other_activities) g.others.push(r.notes_other_activities);
+    });
+  return [...groups.values()].sort(
+    (a, b) =>
+      String(b.report_date).localeCompare(String(a.report_date)) ||
+      String(b.created_at ?? "").localeCompare(String(a.created_at ?? "")),
+  );
+};
+
+// label segment: "no_segment. segment_desc"
+const segmentLabelOf = (item, segmentMap) => {
+  const list = segmentMap[String(item.work_order ?? "").trim()] ?? [];
+  const seg = list.find((x) => String(x.spk_number) === String(item.spk_number)) ?? list[0];
+  if (!seg) return String(item.work_order ?? "-");
+  return `${seg.no_segment}. ${seg.segment_desc ?? "-"}`;
+};
+
+// teks pencarian No. SPK + segment (semua segment pada daily itu)
+const dailySearchText = (group, segmentMap) =>
+  [
+    ...group.items.map((x) => x.spk_number),
+    ...group.items.map((x) => segmentLabelOf(x, segmentMap)),
+  ]
+    .filter((v) => v != null && v !== "")
+    .join(" | ");
+
+const dailyColumns = (batchMap) => [
   {
     key: "employee_name",
     label: "Nama karyawan",
@@ -38,66 +103,6 @@ const adminColumns = (batchMap) => [
     get: (r) => hhmm(r.clock_out),
   },
   {
-    key: "spk_number",
-    label: "No. SPK",
-    type: "text",
-    get: (r) => r.spk_number ?? "",
-  },
-  {
-    key: "work_order",
-    label: "Work order",
-    type: "text",
-    get: (r) => r.work_order ?? "",
-  },
-  {
-    key: "start_joint",
-    label: "Joint awal",
-    type: "number",
-    filter: false,
-    get: (r) => r.start_joint ?? "",
-  },
-  {
-    key: "end_joint",
-    label: "Joint akhir",
-    type: "number",
-    filter: false,
-    get: (r) => r.end_joint ?? "",
-  },
-  {
-    key: "status_report",
-    label: "Status",
-    type: "select",
-    get: (r) => r.status_report ?? "",
-  },
-  {
-    key: "progress",
-    label: "Progress (%)",
-    type: "number",
-    filter: false,
-    get: (r) => r.progress ?? "",
-  },
-  {
-    key: "notes_report",
-    label: "Catatan",
-    type: "text",
-    filter: false,
-    get: (r) => r.notes_report ?? "",
-  },
-  {
-    key: "other_activities",
-    label: "Kegiatan lain",
-    type: "select",
-    filter: false,
-    get: (r) => r.other_activities ?? "",
-  },
-  {
-    key: "notes_other_activities",
-    label: "Ket. kegiatan lain",
-    type: "text",
-    filter: false,
-    get: (r) => r.notes_other_activities ?? "",
-  },
-  {
     key: "created_at",
     label: "Dikirim pada",
     type: "date",
@@ -106,6 +111,70 @@ const adminColumns = (batchMap) => [
     render: (r) => fmtDateTime(r.created_at),
   },
 ];
+
+const detailStyles = {
+  wrap: { padding: "8px 4px", display: "grid", gap: 10 },
+  table: { width: "100%", borderCollapse: "collapse", fontSize: 13 },
+  cell: { padding: "6px 8px", borderBottom: "1px solid #e5e9f0", textAlign: "left", verticalAlign: "top" },
+  spots: { marginTop: 4, color: "#475569" },
+};
+
+const renderDailyDetail = (group, segmentMap) => {
+  const segmentLabel = (item) => segmentLabelOf(item, segmentMap);
+  const dash = (v) => (v === "" || v == null ? "-" : v);
+
+  return (
+    <div style={detailStyles.wrap}>
+      {group.items.length === 0 ? (
+        <div style={{ color: "#64748b" }}>Tidak ada pekerjaan SPK pada daily ini.</div>
+      ) : (
+        <table style={detailStyles.table}>
+          <thead>
+            <tr>
+              {["No. SPK", "Segment", "Joint awal", "Joint akhir", "Status", "Progress (%)", "Catatan"].map((h) => (
+                <th key={h} style={detailStyles.cell}>
+                  {h}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {group.items.map((item, idx) => {
+              const spots = Array.isArray(item.spot_names) ? item.spot_names : [];
+              return (
+                <tr key={item.daily_admin_id ?? idx}>
+                  <td style={detailStyles.cell}>{dash(item.spk_number)}</td>
+                  <td style={detailStyles.cell}>
+                    {segmentLabel(item)}
+                    {spots.length > 0 && (
+                      <div style={detailStyles.spots}>
+                        {spots.map((name, k) => (
+                          <div key={k}>
+                            Spot {k + 1}: {name}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </td>
+                  <td style={detailStyles.cell}>{dash(item.start_joint)}</td>
+                  <td style={detailStyles.cell}>{dash(item.end_joint)}</td>
+                  <td style={detailStyles.cell}>{dash(item.status_report)}</td>
+                  <td style={detailStyles.cell}>{dash(item.progress)}</td>
+                  <td style={detailStyles.cell}>{dash(item.notes_report)}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      )}
+      {group.others.length > 0 && (
+        <div>
+          <strong>Kegiatan lain:</strong> {group.others.join("; ")}
+        </div>
+      )}
+    </div>
+  );
+};
 
 const fieldColumns = (batchMap, segmentMap) => [
   {
@@ -288,10 +357,43 @@ export default function SpvDailyPanel({
   segments = [],
 }) {
   const [tab, setTab] = useState("admin");
+  const [dailyRows, setDailyRows] = useState([]);
+  const [allFieldRows, setAllFieldRows] = useState(null);
+  const [allSegments, setAllSegments] = useState(null);
+  const [loadError, setLoadError] = useState("");
   const [modalImport, setModalImport] = useState(false);
   const [adaDataBaru, setAdaDataBaru] = useState(false);
 
-  const isAdmin = tab === "admin";
+  const isLapangan = tab === "lapangan";
+
+  // baca SEMUA daily (kantor, lapangan) dan segment per halaman, bukan hanya 1000 baris pertama
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const [office, field, segs] = await Promise.all([
+          fetchAllRows(() => supabase.from("daily_report_office").select("*").order("daily_admin_id")),
+          fetchAllRows(() => supabase.from("field_daily_reports").select("*").order("id")),
+          fetchAllRows(() =>
+            supabase
+              .from("segments")
+              .select("work_order, spk_number, no_segment, segment_desc")
+              .order("work_order"),
+          ),
+        ]);
+        if (cancelled) return;
+        setDailyRows(office);
+        setAllFieldRows(field);
+        setAllSegments(segs);
+      } catch (err) {
+        console.error("Gagal membaca daftar daily:", err);
+        if (!cancelled) setLoadError(err?.message || "Gagal membaca data daily.");
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const tutupModal = () => {
     setModalImport(false);
@@ -305,8 +407,9 @@ export default function SpvDailyPanel({
   );
 
   // Menghubungkan segment dengan work_order
+  const segmentSource = allSegments ?? segments;
   const segmentMap = useMemo(() => {
-    return segments.reduce((acc, segment) => {
+    return segmentSource.reduce((acc, segment) => {
       const key = String(segment.work_order ?? "").trim();
 
       if (!acc[key]) {
@@ -317,9 +420,15 @@ export default function SpvDailyPanel({
 
       return acc;
     }, {});
-  }, [segments]);
+  }, [segmentSource]);
 
-  const adminCols = useMemo(() => adminColumns(batchMap), [batchMap]);
+  const fieldSource = allFieldRows ?? fieldRows;
+  // sebelum pembacaan penuh selesai, pakai data dari parent (adminRows)
+  const officeSource = dailyRows.length > 0 || allFieldRows ? dailyRows : adminRows;
+  const adminGroups = useMemo(() => groupDailyRows(officeSource, "ADMIN"), [officeSource]);
+  const drafterGroups = useMemo(() => groupDailyRows(officeSource, "DRAFTER"), [officeSource]);
+
+  const dailyCols = useMemo(() => dailyColumns(batchMap), [batchMap]);
 
   const fieldCols = useMemo(
     () => fieldColumns(batchMap, segmentMap),
@@ -331,9 +440,6 @@ return (
     <div className="sp-page-head" style={styles.head}>
       <div>
         <h1 className="sp-title">Daftar Daily</h1>
-        <p className="sp-sub">
-          Daily admin dan daily lapangan yang sudah diinput
-        </p>
       </div>
 
       <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
@@ -377,40 +483,55 @@ return (
 
       <div className="sp-card">
         <div className="sp-tabs" role="tablist">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={isAdmin}
-            className={isAdmin ? "sp-tab active" : "sp-tab"}
-            onClick={() => setTab("admin")}
-          >
-            Daily Admin <span className="sp-count">{adminRows.length}</span>
-          </button>
-
-          <button
-            type="button"
-            role="tab"
-            aria-selected={!isAdmin}
-            className={!isAdmin ? "sp-tab active" : "sp-tab"}
-            onClick={() => setTab("lapangan")}
-          >
-            Daily Lapangan <span className="sp-count">{fieldRows.length}</span>
-          </button>
+          {[
+            ["admin", "Daily Admin", adminGroups.length],
+            ["drafter", "Daily Drafter", drafterGroups.length],
+            ["lapangan", "Daily Lapangan", fieldSource.length],
+          ].map(([id, label, count]) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={tab === id}
+              className={tab === id ? "sp-tab active" : "sp-tab"}
+              onClick={() => setTab(id)}
+            >
+              {label} <span className="sp-count">{count}</span>
+            </button>
+          ))}
         </div>
 
-        {isAdmin ? (
+        {loadError && <div className="sp-empty">{loadError}</div>}
+
+        {tab === "admin" && (
           <DataTable
             key="admin"
-            columns={adminCols}
-            rows={adminRows}
-            rowKey={(r) => r.daily_admin_id}
+            columns={dailyCols}
+            rows={adminGroups}
+            rowKey={(r) => r.key}
+            renderDetail={(r) => renderDailyDetail(r, segmentMap)}
+            searchGet={(r) => dailySearchText(r, segmentMap)}
+            searchPlaceholder="Cari No. SPK / segment..."
             emptyText="Belum ada daily admin yang diinput."
           />
-        ) : (
+        )}
+        {tab === "drafter" && (
+          <DataTable
+            key="drafter"
+            columns={dailyCols}
+            rows={drafterGroups}
+            rowKey={(r) => r.key}
+            renderDetail={(r) => renderDailyDetail(r, segmentMap)}
+            searchGet={(r) => dailySearchText(r, segmentMap)}
+            searchPlaceholder="Cari No. SPK / segment..."
+            emptyText="Belum ada daily drafter yang diinput."
+          />
+        )}
+        {isLapangan && (
           <DataTable
             key="lapangan"
             columns={fieldCols}
-            rows={fieldRows}
+            rows={fieldSource}
             rowKey={(r) => r.id}
             emptyText="Belum ada daily lapangan yang diinput."
           />

@@ -123,7 +123,7 @@ export default function Login() {
         await supabase.auth.signOut();
         const message =
           normalizePosition(authenticatedEmployee?.employee_position) === "crew"
-            ? "Akun crew hanya digunakan untuk pencatatan dan penilaian, tidak memiliki akses web."
+            ? "Akun crew tidak memiliki akses web."
             : "Posisi akun tidak valid atau tidak memiliki akses web.";
         throw new Error(message);
       }

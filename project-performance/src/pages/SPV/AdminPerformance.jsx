@@ -3,7 +3,7 @@ import { supabase } from "../../lib/supabase";
 import { recalculateAllAdminPerformanceFromScratch } from "../../lib/adminPerformanceCalculation";
 import {
   OFFICE_PERFORMANCE_STYLES,
-  OVERTIME_ATTENDANCE_BONUS,
+  // OVERTIME_ATTENDANCE_BONUS,
   WEIGHT_ATTENDANCE,
   WEIGHT_VOLUME,
   dayNameOf,
@@ -36,53 +36,16 @@ const percentWeight = (weight) => formatNumber(weight * 100, 0);
 function PerformanceDetail({ record, history }) {
   const dailies = Array.isArray(record.details) ? record.details : [];
   const attendanceOnly = record.attendance_only === true;
-  const overtimeDays = Number(record.overtime_days_worked) || 0;
+  // const overtimeDays = Number(record.overtime_days_worked) || 0;
 
   return (
     <div style={{ display: "grid", gap: 16 }}>
-      <div style={{ fontSize: 13, color: "#3b4557", lineHeight: 1.6 }}>
-        <strong>Rumus:</strong> poin = {UNIT_LABEL} × {percentWeight(WEIGHT_VOLUME)}% + skor kehadiran ×{" "}
-        {percentWeight(WEIGHT_ATTENDANCE)}%. Skor kehadiran = hari hadir ÷ hari kerja × 100
-        {overtimeDays > 0 ? ` + ${OVERTIME_ATTENDANCE_BONUS} per hari lembur` : ""}. Hadir{" "}
-        <strong>{record.days_present}</strong> dari <strong>{record.working_days}</strong> hari kerja
-        {overtimeDays > 0 && (
-          <>
-            {" "}
-            · lembur <strong>{overtimeDays}</strong> hari
-          </>
-        )}{" "}
-        → skor kehadiran <strong>{formatNumber(record.attendance_score, 2)}</strong>. Terakhir dihitung{" "}
-        {formatDateTime(record.calculated_at)}.
-      </div>
-
-      {!attendanceOnly && (Number(record.penalty_points) > 0 || Number(record.marking_sleeve_count) > 0) && (
-        <div className="sp-perf-note">
-          {Number(record.marking_sleeve_count) > 0 && (
-            <>
-              Spot marking sleeve: <strong>{record.marking_sleeve_count}</strong> × 5 poin = <strong>{formatNumber(record.marking_sleeve_count * 5, 0)}</strong> (tanpa joint).{" "}
-            </>
-          )}
-          {Number(record.penalty_points) > 0 && (
-            <>
-              Penalti: <strong>{record.late_segment_count}</strong> segment diinput lewat tanggal close SPK × 10 ={" "}
-              <strong>−{formatNumber(record.penalty_points, 0)}</strong> poin (dikurangkan dari poin bulan ini; joint/length
-              dan hitungan segment-nya tidak dihitung).
-            </>
-          )}
-        </div>
-      )}
-
       {attendanceOnly ? (
         <div className="sp-perf-note">
           Tidak ada daily di peran ini pada bulan ini, jadi hanya kehadiran yang ditampilkan dan bulan ini tidak
           masuk standar maupun kumulatif.
         </div>
-      ) : (
-        <div className="sp-perf-note">
-          Standar bulan ini dihitung dari rata-rata {record.standard_sample_people} {ROLE_LABEL}. Pembagi memakai
-          seluruh hari kerja, termasuk hari tidak masuk.
-        </div>
-      )}
+      ) : null}
 
       <div>
         <div style={{ fontWeight: 600, fontSize: 13, marginBottom: 6 }}>
@@ -120,13 +83,6 @@ function PerformanceDetail({ record, history }) {
             ))}
           </div>
         )}
-        <div className="sp-perf-note">
-          Poin harian = {UNIT_LABEL} dikerjakan + skor kehadiran hari itu (belum berbobot). Bobot{" "}
-          {percentWeight(WEIGHT_VOLUME)}% dan {percentWeight(WEIGHT_ATTENDANCE)}% baru diterapkan setelah satu bulan:
-          total {UNIT_LABEL} × {percentWeight(WEIGHT_VOLUME)}% + skor kehadiran bulanan ×{" "}
-          {percentWeight(WEIGHT_ATTENDANCE)}%.
-        </div>
-
         {dailies.length === 0 ? (
           <p className="sp-perf-empty" style={{ padding: 12 }}>
             Belum ada daily yang diinput pada periode ini.
@@ -222,6 +178,7 @@ export default function AdminPerformance({ employeeMap = {}, onRefreshKey, title
   const [search, setSearch] = useState("");
   const [activeTab, setActiveTab] = useState("monthly");
   const [openBatch, setOpenBatch] = useState(null);
+  const [openCumulative, setOpenCumulative] = useState(null);
   const [reloadKey, setReloadKey] = useState(0);
   const [recalculating, setRecalculating] = useState(false);
   const [recalcMessage, setRecalcMessage] = useState("");
@@ -372,6 +329,7 @@ export default function AdminPerformance({ employeeMap = {}, onRefreshKey, title
       item.monthly_details.push({
         period: record.period_month,
         monthly_total_points: Number(record.monthly_total_points) || 0,
+        penalty_points: Number(record.penalty_points) || 0,
         units_per_day: record.units_per_day,
         standard_units_per_day: record.standard_units_per_day,
         below_standard: record.below_standard,
@@ -410,9 +368,7 @@ export default function AdminPerformance({ employeeMap = {}, onRefreshKey, title
 
   /* ---------------- RENDER ---------------- */
 
-  const medal = (rank) => (rank === 1 ? "🥇 1" : rank === 2 ? "🥈 2" : rank === 3 ? "🥉 3" : rank);
-
-  const renderStatusBadge = (belowStandard) => {
+    const renderStatusBadge = (belowStandard) => {
     const tone = statusToneOf(belowStandard);
     return (
       <span className="sp-perf-badge" style={{ background: tone.background, color: tone.color }}>
@@ -426,14 +382,6 @@ export default function AdminPerformance({ employeeMap = {}, onRefreshKey, title
       <div className="sp-perf-head">
         <div>
           <h3>{title}</h3>
-          <p>
-            Poin bulanan = {UNIT_LABEL} yang dikerjakan × {percentWeight(WEIGHT_VOLUME)}% + skor kehadiran ×{" "}
-            {percentWeight(WEIGHT_ATTENDANCE)}%. Skor kehadiran = hari hadir ÷ hari kerja × 100, ditambah{" "}
-            {OVERTIME_ATTENDANCE_BONUS} per hari lembur. Standar dihitung otomatis tiap bulan: rata-rata {UNIT_LABEL}{" "}
-            per hari dan segment per hari seluruh {ROLE_LABEL} (dibagi seluruh hari kerja, termasuk hari tidak
-            masuk). {ROLE_LABEL.charAt(0).toUpperCase() + ROLE_LABEL.slice(1)} yang {UNIT_LABEL} per harinya di
-            bawah standar ditandai. Tercatat otomatis setiap {ROLE_LABEL} mengirim daily.
-          </p>
         </div>
         <div>
           <button type="button" className="sp-perf-recalc" onClick={handleRecalculateAll} disabled={recalculating}>
@@ -503,7 +451,7 @@ export default function AdminPerformance({ employeeMap = {}, onRefreshKey, title
             <>
               <div className="sp-perf-summary">
                 <div>
-                  <small>Jumlah personel</small>
+                  <small>Jumlah karyawan</small>
                   <strong>{summary.count}</strong>
                 </div>
                 <div>
@@ -633,7 +581,7 @@ export default function AdminPerformance({ employeeMap = {}, onRefreshKey, title
             <>
               <div className="sp-perf-summary">
                 <div>
-                  <small>Jumlah personel</small>
+                  <small>Jumlah karyawan</small>
                   <strong>{cumulativeSummary.count}</strong>
                 </div>
                 <div>
@@ -650,16 +598,11 @@ export default function AdminPerformance({ employeeMap = {}, onRefreshKey, title
                 </div>
               </div>
 
-              <div className="sp-perf-note">
-                Kumulatif = jumlah poin semua bulan. {UNIT_LABEL.charAt(0).toUpperCase() + UNIT_LABEL.slice(1)} per hari
-                = total {UNIT_LABEL} ÷ total hari kerja, dibandingkan dengan rata-rata standar bulanan (berbobot hari
-                kerja). Bulan yang hanya berisi absensi tidak ikut dihitung.
-              </div>
-
               <div className="sp-perf-scroll">
                 <table className="sp-perf-table">
                   <thead>
                     <tr>
+                      <th />
                       <th>Peringkat</th>
                       <th>Nama</th>
                       <th>Jumlah bulan</th>
@@ -667,8 +610,6 @@ export default function AdminPerformance({ employeeMap = {}, onRefreshKey, title
                       <th>Total hari lembur</th>
                       <th>Total {UNIT_LABEL}</th>
                       <th>Total segment</th>
-                      <th>Total poin</th>
-                      <th>{UNIT_LABEL.charAt(0).toUpperCase() + UNIT_LABEL.slice(1)} / hari</th>
                       <th>Standar / hari</th>
                       <th>Status</th>
                     </tr>
@@ -677,78 +618,87 @@ export default function AdminPerformance({ employeeMap = {}, onRefreshKey, title
                   <tbody>
                     {cumulativeRows.length === 0 ? (
                       <tr>
-                        <td colSpan={11} className="sp-perf-empty">
+                        <td colSpan={12} className="sp-perf-empty">
                           Belum ada data performance kumulatif.
                         </td>
                       </tr>
                     ) : (
-                      cumulativeRows.map((row) => (
-                        <tr key={row.no_batch}>
-                          <td>
-                            <strong>{medal(row.rank)}</strong>
-                          </td>
-                          <td>
-                            <strong>{nameOf(row.no_batch)}</strong>
-                            <div className="sp-muted">{row.no_batch}</div>
-                          </td>
-                          <td>{row.total_months}</td>
-                          <td>{row.total_days_present}</td>
-                          <td>{row.total_overtime_days}</td>
-                          <td>{formatNumber(row.total_units, 2)}</td>
-                          <td>{row.total_segments}</td>
-                          <td>
-                            <strong>{formatNumber(row.total_points, 2)}</strong>
-                          </td>
-                          <td>{formatNumber(row.units_per_day, 0)}</td>
-                          <td>{formatNumber(row.standard_units_per_day, 0)}</td>
-                          <td>{renderStatusBadge(row.below_standard)}</td>
-                        </tr>
-                      ))
+                      cumulativeRows.map((row) => {
+                        const isOpen = openCumulative === row.no_batch;
+                        return (
+                          <Fragment key={row.no_batch}>
+                            <tr>
+                              <td>
+                                <button
+                                  type="button"
+                                  className="sp-perf-expand"
+                                  aria-label={isOpen ? "Tutup rincian bulanan" : "Buka rincian bulanan"}
+                                  onClick={() => setOpenCumulative(isOpen ? null : row.no_batch)}
+                                >
+                                  {isOpen ? "▾" : "▸"}
+                                </button>
+                              </td>
+                              <td>
+                                <strong>{row.rank}</strong>
+                              </td>
+                              <td>
+                                <strong>{nameOf(row.no_batch)}</strong>
+                                <div className="sp-muted">{row.no_batch}</div>
+                              </td>
+                              <td>{row.total_months}</td>
+                              <td>{row.total_days_present}</td>
+                              <td>{row.total_overtime_days}</td>
+                              <td>{formatNumber(row.total_units, 2)}</td>
+                              <td>{row.total_segments}</td>
+                              <td>
+                                <strong>{formatNumber(row.total_points, 2)}</strong>
+                              </td>
+                              <td>{renderStatusBadge(row.below_standard)}</td>
+                            </tr>
+
+                            {isOpen && (
+                              <tr>
+                                <td colSpan={12}>
+                                  <div className="sp-perf-scroll">
+                                    <table className="sp-perf-table">
+                                      <thead>
+                                        <tr>
+                                          <th>Bulan</th>
+                                          <th>Penalti</th>
+                                          <th>Total poin</th>
+                                          <th>{UNIT_LABEL.charAt(0).toUpperCase() + UNIT_LABEL.slice(1)} / hari</th>
+                                          <th>Standar / hari</th>
+                                          <th>Status</th>
+                                        </tr>
+                                      </thead>
+                                      <tbody>
+                                        {row.monthly_details.map((month) => (
+                                          <tr key={month.period}>
+                                            <td>{monthLabelOf(month.period)}</td>
+                                            <td>
+                                              {Number(month.penalty_points) > 0
+                                                ? `−${formatNumber(month.penalty_points, 0)}`
+                                                : "-"}
+                                            </td>
+                                            <td>{formatNumber(month.monthly_total_points, 2)}</td>
+                                            <td>{formatNumber(month.units_per_day, 0)}</td>
+                                            <td>{formatNumber(month.standard_units_per_day, 0)}</td>
+                                            <td>{renderStatusBadge(month.below_standard)}</td>
+                                          </tr>
+                                        ))}
+                                      </tbody>
+                                    </table>
+                                  </div>
+                                </td>
+                              </tr>
+                            )}
+                          </Fragment>
+                        );
+                      })
                     )}
                   </tbody>
                 </table>
               </div>
-
-              {cumulativeRows.length > 0 && (
-                <div className="sp-perf-month-details">
-                  <h4>Rincian Performance per Bulan</h4>
-
-                  {cumulativeRows.map((row) => (
-                    <details key={row.no_batch}>
-                      <summary>
-                        {nameOf(row.no_batch)}
-                        {" — "}
-                        Total poin: {formatNumber(row.total_points, 2)}
-                      </summary>
-
-                      <div className="sp-perf-scroll">
-                        <table className="sp-perf-table">
-                          <thead>
-                            <tr>
-                              <th>Bulan</th>
-                              <th>Total poin</th>
-                              <th>{UNIT_LABEL.charAt(0).toUpperCase() + UNIT_LABEL.slice(1)} / hari</th>
-                              <th>Standar / hari</th>
-                              <th>Status</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {row.monthly_details.map((month) => (
-                              <tr key={month.period}>
-                                <td>{monthLabelOf(month.period)}</td>
-                                <td>{formatNumber(month.monthly_total_points, 2)}</td>
-                                <td>{formatNumber(month.units_per_day, 0)}</td>
-                                <td>{formatNumber(month.standard_units_per_day, 0)}</td>
-                                <td>{renderStatusBadge(month.below_standard)}</td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    </details>
-                  ))}
-                </div>
-              )}
             </>
           )}
         </>

@@ -9,31 +9,20 @@ function LandingPage() {
       <main className="main">
         {/* Hero Section */}
         <section id="hero" className="hero section">
-          <div
-            className="container"
-            data-aos="fade-up"
-            data-aos-delay="100"
-          >
+          <div className="container" data-aos="fade-up" data-aos-delay="100">
             <div className="row align-items-center">
               {/* Hero Content */}
               <div className="col-lg-6">
-                <div
-                  className="hero-content"
-                  style={{ paddingTop: "40px" }}
-                >
-
+                <div className="hero-content" style={{ paddingTop: "40px" }}>
                   <div
                     className="trust-badges mb-4"
                     data-aos="fade-right"
                     data-aos-delay="200"
                     style={{ marginTop: "30px" }}
-                  >
-                    
-                  </div>
+                  ></div>
 
                   <h1 data-aos="fade-right" data-aos-delay="300">
-                    Ensuring{" "}
-                    <span className="highlight">Asset Integrity</span>{" "}
+                    Ensuring <span className="highlight">Asset Integrity</span>{" "}
                     Through Reliable Inspection
                   </h1>
 
@@ -42,13 +31,12 @@ function LandingPage() {
                     data-aos="fade-right"
                     data-aos-delay="400"
                   >
-                    PT Sucofindo melalui Joint Inspection Program (JIP)
-                    Duri mendukung keselamatan dan keandalan industri
-                    minyak dan gas bumi melalui inspeksi teknis,
-                    pengelolaan data aset, serta pemantauan kinerja
-                    pekerja lapangan dan admin secara terintegrasi.
+                    Employee Performance Monitoring PT Sucofindo
+                    <br />
+                    Project Jasa Inspeksi Peralatan (JIP)
+                    <br />
+                    DURI - RIAU
                   </p>
-
                   {/* Service Highlights */}
                   <div
                     className="hero-stats mb-4"
@@ -115,8 +103,8 @@ function LandingPage() {
                         <div className="card-text">
                           <h4>Safety & Quality</h4>
                           <p>
-                            Mendukung keselamatan kerja dan keandalan
-                            aset industri migas.
+                            Mendukung keselamatan kerja dan keandalan aset
+                            industri migas.
                           </p>
                         </div>
                       </div>
@@ -126,9 +114,7 @@ function LandingPage() {
                     <div className="experience-badge">
                       <div className="badge-content">
                         <span className="years">JIP</span>
-                        <span className="text">
-                          Joint Inspection Program
-                        </span>
+                        <span className="text">Joint Inspection Program</span>
                       </div>
                     </div>
                   </div>

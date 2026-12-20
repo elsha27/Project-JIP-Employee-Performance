@@ -1,19 +1,17 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import Header from "../components/header";
 import Footer from "../components/footer";
 import { supabase } from "../lib/supabase";
 import "../../public/assets/css/main.css";
+import {
+  DailyTables,
+  DailyTableStyles,
+  DataTable,
+  countDailyGroups,
+} from "./DailyTables";
 
 const PAGE_SIZE = 1000;
-
-const STAGE_FILTERS = [
-  { value: "", label: "Semua progres" },
-  { value: "ready", label: "Siap" },
-  { value: "drafter", label: "Drafter" },
-  { value: "finish_field", label: "Finish Lapangan" },
-  { value: "continue", label: "Continue" },
-];
 
 const normalizeIdentifier = (value) => {
   const text = String(value ?? "").trim();
@@ -40,14 +38,34 @@ const formatDate = (value) => {
   });
 };
 
-async function fetchAllRows(table, columns) {
+const SPK_STATUSES = ["ON GOING", "CLOSE"];
+
+const normalizeStatus = (value) =>
+  String(value ?? "").trim().toUpperCase().replace(/\s+/g, " ");
+
+const isFinishedSegment = (segment) => normalizeStatus(segment.status) === "FINISH";
+const isClosedSpk = (spk) => normalizeStatus(spk.status) === "CLOSE";
+
+const TABS = [
+  { id: "spk", label: "Daftar SPK" },
+  { id: "admin", label: "Daily Admin" },
+  { id: "drafter", label: "Daily Drafter" },
+  { id: "lapangan", label: "Daily Lapangan" },
+];
+
+// orderBy wajib (kolom yang tetap) supaya halaman tidak saling tumpang tindih
+async function fetchAllRows(table, columns, orderBy = []) {
   const rows = [];
 
   while (true) {
-    const { data, error } = await supabase
-      .from(table)
-      .select(columns)
-      .range(rows.length, rows.length + PAGE_SIZE - 1);
+    let query = supabase.from(table).select(columns);
+    orderBy.forEach((column) => {
+      query = query.order(column, { ascending: true });
+    });
+    const { data, error } = await query.range(
+      rows.length,
+      rows.length + PAGE_SIZE - 1,
+    );
 
     if (error) {
       throw new Error(`Gagal memuat ${table}: ${error.message}`);
@@ -103,6 +121,8 @@ function latestByStage(
   });
 }
 
+const ONGOING_ICON = "bi-arrow-repeat";
+
 function progressOf(stages = {}) {
   const drafter = statusKey(stages.drafter?.status);
   const adminIsFinished = statusKey(stages.admin?.status) === "finish";
@@ -111,54 +131,43 @@ function progressOf(stages = {}) {
     stages.admin &&
     stages.drafter.stamp >= stages.admin.stamp;
 
+  // Admin Finish -> sedang di Drafter
   if (adminIsFinished && !drafterReportedAfterAdmin) {
     return {
       key: "drafter",
       label: "Drafter",
-      icon: "bi-pencil-square",
-      title: "Admin Finish; segment dilanjutkan ke Drafter.",
+      icon: ONGOING_ICON,
+      title: "Admin Finish; segment sedang di Drafter.",
     };
   }
 
+  // Drafter Finish -> segment selesai
   if (drafter === "finish") {
     return {
-      key: "ready",
-      label: "Siap",
-      icon: "bi-check-circle-fill",
-      title: "Laporan terbaru Drafter berstatus Finish.",
-    };
-  }
-  if (drafter === "continue") {
-    return {
-      key: "continue",
-      label: "",
-      icon: "bi-hourglass-split",
-      title: "Drafter Continue.",
+      key: "finish",
+      label: "Segment finish",
+      icon: "",
+      title: "Drafter Finish; segment selesai.",
     };
   }
 
+  if (drafter === "continue") {
+    return { key: "continue", label: "Continue", icon: "", title: "Drafter Continue." };
+  }
   if (statusKey(stages.admin?.status) === "continue") {
-    return {
-      key: "continue",
-      label: "",
-      icon: "bi-hourglass-split",
-      title: "Admin Continue.",
-    };
+    return { key: "continue", label: "Continue", icon: "", title: "Admin Continue." };
   }
   if (statusKey(stages.field?.status) === "continue") {
-    return {
-      key: "continue",
-      label: "",
-      icon: "bi-hourglass-split",
-      title: "Lapangan Continue.",
-    };
+    return { key: "continue", label: "Continue", icon: "", title: "Lapangan Continue." };
   }
+
+  // Lapangan Finish -> sedang di Admin
   if (statusKey(stages.field?.status) === "finish") {
     return {
-      key: "finish_field",
-      label: "Finish Lapangan",
-      icon: "bi-check-circle-fill",
-      title: "Lapangan Finish; menunggu proses Admin.",
+      key: "admin",
+      label: "Admin",
+      icon: ONGOING_ICON,
+      title: "Lapangan Finish; segment sedang di Admin.",
     };
   }
 
@@ -178,9 +187,9 @@ function stageCell(stage, stageName) {
   const icon = isFinish
     ? "bi-check-circle-fill"
     : isContinue
-      ? "bi-hourglass-split"
+      ? ""
       : "bi-info-circle";
-  const label = isFinish ? `Finish ${stageName}` : stage.status || "Dilaporkan";
+  const label = isFinish ? `Finish ${stageName}` : isContinue ? "Continue" : stage.status || "Dilaporkan";
   const title = `${label} · ${formatDate(stage.reportDate)}`;
 
   return (
@@ -189,122 +198,9 @@ function stageCell(stage, stageName) {
       title={title}
       aria-label={title}
     >
-      <i className={`bi ${icon}`} aria-hidden="true" />
-      {isFinish && <strong>{label}</strong>}
+      {icon && <i className={`bi ${icon}`} aria-hidden="true" />}
+      {(isFinish || isContinue) && <strong>{label}</strong>}
     </span>
-  );
-}
-
-function SearchSelect({ options, value, onChange }) {
-  const [query, setQuery] = useState("");
-  const [open, setOpen] = useState(false);
-  const rootRef = useRef(null);
-  const listId = "reviewer-spk-options";
-  const filteredOptions = options
-    .filter((option) =>
-      option.label.toLocaleLowerCase("id").includes(query.trim().toLocaleLowerCase("id")),
-    )
-    .slice(0, 50);
-
-  useEffect(() => {
-    if (!open) return undefined;
-    const closeOnOutsideClick = (event) => {
-      if (!rootRef.current?.contains(event.target)) setOpen(false);
-    };
-    document.addEventListener("pointerdown", closeOnOutsideClick);
-    return () =>
-      document.removeEventListener("pointerdown", closeOnOutsideClick);
-  }, [open]);
-
-  const choose = (option) => {
-    setQuery(option.value ? option.label : "");
-    onChange(option.value);
-    setOpen(false);
-  };
-
-  return (
-    <div className="reviewer-search-select" ref={rootRef}>
-      <div className="reviewer-search-select-control">
-        <input
-          type="search"
-          role="combobox"
-          aria-label="Cari dan pilih SPK"
-          aria-autocomplete="list"
-          aria-expanded={open}
-          aria-controls={listId}
-          value={query}
-          placeholder="Ketik nomor SPK untuk mencari..."
-          onFocus={() => setOpen(true)}
-          onChange={(event) => {
-            setQuery(event.target.value);
-            onChange("");
-            setOpen(true);
-          }}
-          onKeyDown={(event) => {
-            if (event.key === "Escape") setOpen(false);
-            if (event.key === "ArrowDown") setOpen(true);
-            if (event.key === "Enter" && open && filteredOptions[0]) {
-              event.preventDefault();
-              choose(filteredOptions[0]);
-            }
-          }}
-        />
-        {value ? (
-          <button
-            type="button"
-            aria-label="Hapus pilihan SPK"
-            onClick={() => {
-              setQuery("");
-              onChange("");
-              setOpen(false);
-            }}
-          >
-            <i className="bi bi-x-lg" />
-          </button>
-        ) : (
-          <button
-            type="button"
-            aria-label="Tampilkan daftar SPK"
-            aria-expanded={open}
-            onClick={() => setOpen((isOpen) => !isOpen)}
-          >
-            <i className={`bi ${open ? "bi-chevron-up" : "bi-chevron-down"}`} />
-          </button>
-        )}
-      </div>
-      {open && (
-        <div
-          className="reviewer-search-select-options"
-          id={listId}
-          role="listbox"
-        >
-          <button
-            type="button"
-            role="option"
-            aria-selected={!value}
-            onClick={() => choose({ value: "", label: "Semua SPK" })}
-          >
-            Semua SPK
-          </button>
-          {filteredOptions.map((option) => (
-            <button
-              type="button"
-              role="option"
-              aria-selected={value === option.value}
-              key={option.value}
-              onClick={() => choose(option)}
-            >
-              {option.label}
-            </button>
-          ))}
-          {filteredOptions.length === 0 && (
-            <span className="reviewer-search-select-empty">
-              SPK tidak ditemukan.
-            </span>
-          )}
-        </div>
-      )}
-    </div>
   );
 }
 
@@ -319,9 +215,33 @@ export default function ReviewerPage() {
   const [fieldReports, setFieldReports] = useState([]);
   const [officeReports, setOfficeReports] = useState([]);
   const [employees, setEmployees] = useState([]);
-  const [search, setSearch] = useState("");
-  const [selectedSpk, setSelectedSpk] = useState("");
-  const [progressFilter, setProgressFilter] = useState("");
+  const [tab, setTab] = useState("spk");
+  const [savingSpk, setSavingSpk] = useState("");
+
+  // reviewer mengubah status SPK: ON GOING atau CLOSE
+  const changeSpkStatus = async (spkNumber, nextStatus) => {
+    const previous = spkRecords;
+    setSavingSpk(String(spkNumber));
+    setError("");
+    setSpkRecords((records) =>
+      records.map((record) =>
+        String(record.spk_number) === String(spkNumber)
+          ? { ...record, status: nextStatus }
+          : record,
+      ),
+    );
+
+    const { error: updateError } = await supabase
+      .from("spk")
+      .update({ status: nextStatus })
+      .eq("spk_number", spkNumber);
+
+    if (updateError) {
+      setSpkRecords(previous);
+      setError(`Gagal mengubah status SPK ${spkNumber}: ${updateError.message}`);
+    }
+    setSavingSpk("");
+  };
 
   useEffect(() => {
     let active = true;
@@ -333,22 +253,20 @@ export default function ReviewerPage() {
       try {
         const [spkRows, segmentRows, fieldRows, officeRows, employeeRows] =
           await Promise.all([
-            fetchAllRows("spk", "spk_number, open_spk, close_spk"),
+            fetchAllRows("spk", "spk_number, open_spk, close_spk, status", [
+              "spk_number",
+            ]),
             fetchAllRows(
               "segments",
-              "spk_number, work_order, no_segment, segment_desc, location",
+              "spk_number, work_order, no_segment, segment_desc, location, status",
+              ["spk_number", "work_order"],
             ),
-            fetchAllRows(
-              "field_daily_reports",
-              "spk_no, work_order, report_date, created_at, status",
-            ),
-            fetchAllRows(
-              "daily_report_office",
-              "spk_number, work_order, report_date, created_at, status_report, report_role, no_batch",
-            ),
+            fetchAllRows("field_daily_reports", "*", ["id"]),
+            fetchAllRows("daily_report_office", "*", ["daily_admin_id"]),
             fetchAllRows(
               "employees",
-              "no_batch, employee_position",
+              "no_batch, employee_name, employee_position",
+              ["no_batch"],
             ),
           ]);
 
@@ -441,89 +359,190 @@ export default function ReviewerPage() {
   }, [segments, fieldReports, officeReports, employeeMap]);
 
   const summary = useMemo(() => {
-    const ready = segmentRows.filter(
-      (segment) => segment.progress.key === "ready",
-    ).length;
-    const worked = segmentRows.filter(
-      (segment) => segment.progress.key !== "not_started",
-    ).length;
-    return { ready, worked };
-  }, [segmentRows]);
+    const finished = segmentRows.filter(isFinishedSegment).length;
+    return {
+      finished,
+      ongoing: segmentRows.length - finished,
+      closedSpk: spkRecords.filter(isClosedSpk).length,
+    };
+  }, [segmentRows, spkRecords]);
 
-  const summaryBySpk = useMemo(() => {
-    const counts = new Map();
-    segmentRows.forEach((segment) => {
-      const key = normalizeIdentifier(segment.spk_number);
-      const count = counts.get(key) ?? { total: 0, ready: 0 };
-      count.total += 1;
-      if (segment.progress.key === "ready") count.ready += 1;
-      counts.set(key, count);
-    });
-    return counts;
-  }, [segmentRows]);
-
-  const spkOptions = useMemo(
-    () =>
-      spkRecords.map((spk) => ({
-        value: normalizeIdentifier(spk.spk_number),
-        label: `SPK ${spk.spk_number} · ${formatDate(spk.open_spk)} – ${formatDate(spk.close_spk)}`,
-      })),
-    [spkRecords],
+  const dailyCounts = useMemo(
+    () => ({
+      admin: countDailyGroups(officeReports, "ADMIN"),
+      drafter: countDailyGroups(officeReports, "DRAFTER"),
+      lapangan: fieldReports.length,
+    }),
+    [officeReports, fieldReports],
   );
 
-  const groupedSpks = useMemo(() => {
-    const query = search.trim().toLocaleLowerCase("id");
-    const candidates = segmentRows.filter(
-      (segment) =>
-        !progressFilter || segment.progress.key === progressFilter,
-    );
+  // baris tabel Daftar SPK (satu SPK = satu baris, segment-nya ada di dropdown detail)
+  const spkRows = useMemo(() => {
+    const bySpk = new Map();
+    segmentRows.forEach((segment) => {
+      const key = normalizeIdentifier(segment.spk_number);
+      if (!bySpk.has(key)) bySpk.set(key, []);
+      bySpk.get(key).push(segment);
+    });
 
-    return [...spkRecords]
-      .sort((a, b) =>
-        String(a.spk_number ?? "").localeCompare(
-          String(b.spk_number ?? ""),
-          "id",
-          { numeric: true },
-        ),
-      )
-      .map((spk) => {
-        const spkKey = normalizeIdentifier(spk.spk_number);
-        const rows = candidates
-          .filter(
-            (segment) => normalizeIdentifier(segment.spk_number) === spkKey,
-          )
-          .filter(
-            (segment) =>
-              !query ||
-              [
-                segment.work_order,
-                segment.no_segment,
-                segment.segment_desc,
-                segment.location,
-              ].some((value) =>
-                String(value ?? "").toLocaleLowerCase("id").includes(query),
-              ),
-          )
-          .sort(
-            (a, b) =>
-              (Number(a.no_segment) || 0) - (Number(b.no_segment) || 0) ||
-              (Number(a.work_order) || 0) - (Number(b.work_order) || 0),
+    return spkRecords.map((spk) => {
+      const key = normalizeIdentifier(spk.spk_number);
+      const rows = (bySpk.get(key) ?? []).sort(
+        (a, b) =>
+          (Number(a.no_segment) || 0) - (Number(b.no_segment) || 0) ||
+          (Number(a.work_order) || 0) - (Number(b.work_order) || 0),
+      );
+      return {
+        key,
+        spk,
+        spk_number: spk.spk_number,
+        rows,
+        total: rows.length,
+        finished: rows.filter(isFinishedSegment).length,
+      };
+    });
+  }, [spkRecords, segmentRows]);
+
+  const spkColumns = useMemo(
+    () => [
+      {
+        key: "spk_number",
+        label: "No. SPK",
+        type: "text",
+        get: (r) => String(r.spk.spk_number ?? ""),
+        render: (r) => <strong>{r.spk.spk_number}</strong>,
+      },
+      {
+        key: "open_spk",
+        label: "Open",
+        type: "text",
+        filter: false,
+        get: (r) => String(r.spk.open_spk ?? "").slice(0, 10),
+        render: (r) => formatDate(r.spk.open_spk),
+      },
+      {
+        key: "close_spk",
+        label: "Close",
+        type: "text",
+        filter: false,
+        get: (r) => String(r.spk.close_spk ?? "").slice(0, 10),
+        render: (r) => formatDate(r.spk.close_spk),
+      },
+      {
+        key: "segments_total",
+        label: "Segment",
+        type: "number",
+        filter: false,
+        get: (r) => r.total,
+      },
+      {
+        key: "segments_finish",
+        label: "Segment finish",
+        type: "number",
+        filter: false,
+        get: (r) => r.finished,
+        render: (r) => `${r.finished} / ${r.total}`,
+      },
+      {
+        key: "status",
+        label: "Status SPK",
+        type: "select",
+        get: (r) =>
+          SPK_STATUSES.includes(normalizeStatus(r.spk.status))
+            ? normalizeStatus(r.spk.status)
+            : "ON GOING",
+        render: (r) => {
+          const current = SPK_STATUSES.includes(normalizeStatus(r.spk.status))
+            ? normalizeStatus(r.spk.status)
+            : "ON GOING";
+          return (
+            <select
+              aria-label={`Status SPK ${r.spk.spk_number}`}
+              value={current}
+              disabled={savingSpk === String(r.spk.spk_number)}
+              onChange={(event) =>
+                changeSpkStatus(r.spk.spk_number, event.target.value)
+              }
+              className={
+                current === "CLOSE"
+                  ? "reviewer-spk-select reviewer-spk-select-close"
+                  : "reviewer-spk-select"
+              }
+            >
+              {SPK_STATUSES.map((status) => (
+                <option key={status} value={status}>
+                  {status}
+                </option>
+              ))}
+            </select>
           );
-
-        return { spk, rows };
-      })
-      .filter(({ spk, rows }) => {
-        if (
-          selectedSpk &&
-          normalizeIdentifier(spk.spk_number) !== selectedSpk
-        ) {
-          return false;
-        }
-        return (!query && !progressFilter) || rows.length > 0;
-      });
-  }, [spkRecords, segmentRows, search, progressFilter, selectedSpk]);
+        },
+      },
+    ],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [savingSpk, spkRecords],
+  );
 
   const progressClass = (key) => `reviewer-progress reviewer-progress-${key}`;
+
+  const renderSpkDetail = (row) =>
+    row.rows.length === 0 ? (
+      <p className="reviewer-no-segments">Belum ada segment pada SPK ini.</p>
+    ) : (
+      <div className="sp-table-scroll">
+        <table className="sp-table reviewer-table">
+          <thead>
+            <tr>
+              <th>No. segment</th>
+              <th>Work order</th>
+              <th>Deskripsi</th>
+              <th>Lokasi</th>
+              <th>Status</th>
+              <th>Progress</th>
+              <th>Lapangan</th>
+              <th>Admin</th>
+              <th>Drafter</th>
+            </tr>
+          </thead>
+          <tbody>
+            {row.rows.map((segment) => (
+              <tr key={segmentKey(row.spk.spk_number, segment.work_order)}>
+                <td>{segment.no_segment ?? "-"}</td>
+                <td>{segment.work_order ?? "-"}</td>
+                <td>{segment.segment_desc || "-"}</td>
+                <td>{segment.location || "-"}</td>
+                <td>
+                  <span
+                    className={
+                      isFinishedSegment(segment)
+                        ? "reviewer-seg-status reviewer-seg-finish"
+                        : "reviewer-seg-status"
+                    }
+                  >
+                    {isFinishedSegment(segment) ? "FINISH" : "ON GOING"}
+                  </span>
+                </td>
+                <td>
+                  <span
+                    className={progressClass(segment.progress.key)}
+                    title={segment.progress.title}
+                    aria-label={segment.progress.title}
+                  >
+                    {segment.progress.icon && (
+                      <i className={`bi ${segment.progress.icon}`} aria-hidden="true" />
+                    )}
+                    {segment.progress.label && <span>{segment.progress.label}</span>}
+                  </span>
+                </td>
+                <td>{stageCell(segment.stages.field, "Lapangan")}</td>
+                <td>{stageCell(segment.stages.admin, "Admin")}</td>
+                <td>{stageCell(segment.stages.drafter, "Drafter")}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    );
 
   const handleLogout = async () => {
     const { error: logoutError } = await supabase.auth.signOut();
@@ -579,177 +598,98 @@ export default function ReviewerPage() {
             </div>
           )}
 
+          {!loading && !error && officeReports.length === 0 && (
+            <div className="sp-alert sp-alert-error" role="alert">
+              Data daily admin/drafter kosong. Jika datanya sebenarnya ada, akun ini
+              kemungkinan belum punya izin membaca tabel daily_report_office.
+            </div>
+          )}
+
           {loading && segmentRows.length === 0 ? (
             <div className="sp-card sp-loading">Memuat progress SPK...</div>
           ) : (
             <>
               <div className="reviewer-summary">
                 <div className="sp-card">
-                  <span>Total SPK</span>
-                  <strong>{spkRecords.length}</strong>
+                  <span>Total SPK &amp; segment</span>
+                  <strong>
+                    {spkRecords.length} <small>SPK</small> · {segmentRows.length}{" "}
+                    <small>segment</small>
+                  </strong>
                 </div>
                 <div className="sp-card">
-                  <span>Total segment</span>
-                  <strong>{segmentRows.length}</strong>
+                  <span>Segment on going</span>
+                  <strong>{summary.ongoing}</strong>
                 </div>
                 <div className="sp-card">
-                  <span>Segment dikerjakan</span>
-                  <strong>{summary.worked}</strong>
+                  <span>Segment finish</span>
+                  <strong>{summary.finished}</strong>
                 </div>
                 <div className="sp-card">
-                  <span>Segment siap</span>
-                  <strong>{summary.ready}</strong>
+                  <span>SPK close</span>
+                  <strong>{summary.closedSpk}</strong>
                 </div>
               </div>
 
-              <div className="sp-card reviewer-filters">
-                <label>
-                  Pilih SPK
-                  <SearchSelect
-                    options={spkOptions}
-                    value={selectedSpk}
-                    onChange={setSelectedSpk}
+              <div className="sp-card reviewer-tabs-card">
+                <div className="sp-tabs" role="tablist">
+                  {TABS.map(({ id, label }) => (
+                    <button
+                      key={id}
+                      type="button"
+                      role="tab"
+                      aria-selected={tab === id}
+                      className={tab === id ? "sp-tab active" : "sp-tab"}
+                      onClick={() => setTab(id)}
+                    >
+                      {label}
+                      {id === "spk" ? (
+                        <span className="sp-count">{spkRecords.length}</span>
+                      ) : (
+                        <span className="sp-count">{dailyCounts[id]}</span>
+                      )}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {tab !== "spk" && (
+                <div className="sp-card">
+                  <DailyTables
+                    tab={tab}
+                    officeRows={officeReports}
+                    fieldRows={fieldReports}
+                    employees={employees}
+                    segments={segments}
                   />
-                </label>
-                <label>
-                  Cari segment
-                  <input
-                    type="search"
-                    value={search}
-                    onChange={(event) => setSearch(event.target.value)}
-                    placeholder="Work order, deskripsi, lokasi..."
-                  />
-                </label>
-                <label>
-                  Progres
-                  <select
-                    value={progressFilter}
-                    onChange={(event) =>
-                      setProgressFilter(event.target.value)
+                </div>
+              )}
+
+              {tab === "spk" && (
+                <div className="sp-card">
+                  <DataTable
+                    columns={spkColumns}
+                    rows={spkRows}
+                    rowKey={(r) => r.key}
+                    emptyText="Belum ada SPK."
+                    searchGet={(r) =>
+                      r.rows
+                        .map((segment) =>
+                          [
+                            segment.work_order,
+                            segment.no_segment,
+                            segment.segment_desc,
+                            segment.location,
+                          ].join(" "),
+                        )
+                        .join(" | ")
                     }
-                  >
-                    {STAGE_FILTERS.map((filter) => (
-                      <option key={filter.value} value={filter.value}>
-                        {filter.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-
-              <div className="reviewer-spk-list">
-                {groupedSpks.length === 0 ? (
-                  <div className="sp-card sp-empty">
-                    Tidak ada SPK atau segment yang cocok.
-                  </div>
-                ) : (
-                  groupedSpks.map(({ spk, rows }) => {
-                    const counts =
-                      summaryBySpk.get(
-                        normalizeIdentifier(spk.spk_number),
-                      ) ?? { total: 0, ready: 0 };
-
-                    return (
-                      <details
-                        className="sp-card reviewer-spk-card"
-                        key={normalizeIdentifier(spk.spk_number)}
-                      >
-                        <summary className="reviewer-spk-head">
-                          <span className="reviewer-spk-title">
-                            <strong>SPK {spk.spk_number}</strong>
-                            <small>
-                              Open: {formatDate(spk.open_spk)}
-                              <span aria-hidden="true"> · </span>
-                              Close: {formatDate(spk.close_spk)}
-                            </small>
-                          </span>
-                          <strong>
-                            {counts.ready} siap / {counts.total} segment
-                          </strong>
-                          <i
-                            className="bi bi-chevron-down reviewer-spk-chevron"
-                            aria-hidden="true"
-                          />
-                        </summary>
-
-                        {rows.length === 0 ? (
-                          <p className="reviewer-no-segments">
-                            {counts.total === 0
-                              ? "Belum ada segment pada SPK ini."
-                              : "Tidak ada segment yang cocok dengan filter."}
-                          </p>
-                        ) : (
-                          <div className="sp-table-scroll">
-                            <table className="sp-table reviewer-table">
-                              <thead>
-                                <tr>
-                                  <th>No. segment</th>
-                                  <th>Work order</th>
-                                  <th>Deskripsi</th>
-                                  <th>Lokasi</th>
-                                  <th>Progress</th>
-                                  <th>Lapangan</th>
-                                  <th>Admin</th>
-                                  <th>Drafter</th>
-                                </tr>
-                              </thead>
-                              <tbody>
-                                {rows.map((segment) => (
-                                  <tr
-                                    key={segmentKey(
-                                      spk.spk_number,
-                                      segment.work_order,
-                                    )}
-                                  >
-                                    <td>{segment.no_segment ?? "-"}</td>
-                                    <td>{segment.work_order ?? "-"}</td>
-                                    <td>{segment.segment_desc || "-"}</td>
-                                    <td>{segment.location || "-"}</td>
-                                    <td>
-                                      <span
-                                        className={progressClass(
-                                          segment.progress.key,
-                                        )}
-                                        title={segment.progress.title}
-                                        aria-label={segment.progress.title}
-                                      >
-                                        {segment.progress.icon && (
-                                          <i
-                                            className={`bi ${segment.progress.icon}`}
-                                            aria-hidden="true"
-                                          />
-                                        )}
-                                        {segment.progress.label && (
-                                          <span>{segment.progress.label}</span>
-                                        )}
-                                      </span>
-                                    </td>
-                                    <td>
-                                      {stageCell(segment.stages.field, "Lapangan")}
-                                    </td>
-                                    <td>
-                                      {stageCell(segment.stages.admin, "Admin")}
-                                    </td>
-                                    <td>
-                                      {stageCell(segment.stages.drafter, "Drafter")}
-                                    </td>
-                                  </tr>
-                                ))}
-                              </tbody>
-                            </table>
-                          </div>
-                        )}
-                      </details>
-                    );
-                  })
-                )}
-              </div>
-
-              <p className="reviewer-legend">
-                Admin Finish mengalihkan status ringkas ke <strong>Drafter</strong>;
-                Drafter Finish berarti <strong>Siap</strong>. Status Continue
-                ditampilkan dengan ikon jam pasir.
-              </p>
+                    searchPlaceholder="Cari segment (work order, deskripsi, lokasi)..."
+                    renderDetail={(r) => renderSpkDetail(r)}
+                  />
+                  <DailyTableStyles />
+                </div>
+              )}
             </>
           )}
         </div>
@@ -787,6 +727,42 @@ export default function ReviewerPage() {
         .reviewer-summary strong {
           color: #111827;
           font-size: 24px;
+        }
+        .reviewer-summary strong small {
+          color: #6b7587;
+          font-size: 12px;
+          font-weight: 500;
+        }
+        .reviewer-tabs-card {
+          padding-bottom: 0;
+          margin-bottom: 16px;
+        }
+        .reviewer-spk-select {
+          min-height: 32px;
+          padding: 4px 8px;
+          border: 1px solid #cfd5de;
+          border-radius: 7px;
+          background: #fff;
+          font-size: 12px;
+          font-weight: 600;
+          color: #14663a;
+        }
+        .reviewer-spk-select-close {
+          background: #fdecec;
+          color: #b42318;
+        }
+        .reviewer-seg-status {
+          padding: 3px 8px;
+          border-radius: 999px;
+          background: #fff4df;
+          color: #b45309;
+          font-size: 10px;
+          font-weight: 700;
+          white-space: nowrap;
+        }
+        .reviewer-seg-finish {
+          background: #dbeafe;
+          color: #1d4ed8;
         }
         .reviewer-filters {
           display: flex;
@@ -979,22 +955,19 @@ export default function ReviewerPage() {
         .reviewer-progress i {
           font-size: 11px;
         }
-        .reviewer-progress-ready {
-          background: #e8f6ee;
-          color: #14663a;
-        }
+        .reviewer-progress-admin,
         .reviewer-progress-drafter {
-          background: #eaf1ff;
+          background: #fff4df;
+          color: #b45309;
+        }
+        .reviewer-progress-finish {
+          background: #dbeafe;
           color: #1d4ed8;
         }
         .reviewer-progress-continue {
           padding: 4px 6px;
-          background: #fff4df;
-          color: #b45309;
-        }
-        .reviewer-progress-finish_field {
-          background: #e8f6ee;
-          color: #14663a;
+          background: #f1f3f6;
+          color: #5b6573;
         }
         .reviewer-progress-not_started {
           background: #f1f3f6;

@@ -64,11 +64,20 @@ const matches = (col, row, f) => {
   }
 };
 
-export default function DataTable({ columns, rows, emptyText, rowKey, renderDetail }) {
+export default function DataTable({
+  columns,
+  rows,
+  emptyText,
+  rowKey,
+  renderDetail,
+  searchGet, // (row) => teks yang dicari oleh kotak pencarian di samping jumlah data
+  searchPlaceholder = "Cari...",
+}) {
   const [filters, setFilters] = useState({});
   const [sort, setSort] = useState({ key: null, dir: "asc" });
   const [page, setPage] = useState(1);
   const [openRows, setOpenRows] = useState({});
+  const [search, setSearch] = useState("");
 
   const selectOptions = useMemo(() => {
     const out = {};
@@ -82,7 +91,12 @@ export default function DataTable({ columns, rows, emptyText, rowKey, renderDeta
   }, [columns, rows]);
 
   const filtered = useMemo(() => {
-    let data = rows.filter((r) => columns.every((c) => matches(c, r, filters[c.key])));
+    const needle = search.trim().toLowerCase();
+    let data = rows.filter(
+      (r) =>
+        columns.every((c) => matches(c, r, filters[c.key])) &&
+        (!searchGet || !needle || searchGet(r).toLowerCase().includes(needle)),
+    );
     if (sort.key) {
       const col = columns.find((c) => c.key === sort.key);
       const mult = sort.dir === "asc" ? 1 : -1;
@@ -97,12 +111,12 @@ export default function DataTable({ columns, rows, emptyText, rowKey, renderDeta
       });
     }
     return data;
-  }, [rows, columns, filters, sort]);
+  }, [rows, columns, filters, sort, search, searchGet]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const current = Math.min(page, totalPages);
   const pageRows = filtered.slice((current - 1) * PAGE_SIZE, current * PAGE_SIZE);
-  const hasFilter = Object.values(filters).some((f) => !isEmptyFilter(f));
+  const hasFilter = Object.values(filters).some((f) => !isEmptyFilter(f)) || search !== "";
   const extraCols = renderDetail ? 2 : 1; // kolom No (+ kolom expand)
 
   const setText = (key, value) => {
@@ -185,15 +199,36 @@ export default function DataTable({ columns, rows, emptyText, rowKey, renderDeta
   return (
     <>
       <div className="sp-table-toolbar">
-        <span>
-          {filtered.length} dari {rows.length} data
-        </span>
+        <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+          <span>
+            {filtered.length} dari {rows.length} data
+          </span>
+          {searchGet && (
+            <input
+              type="text"
+              placeholder={searchPlaceholder}
+              value={search}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setPage(1);
+              }}
+              style={{
+                minWidth: 260,
+                padding: "5px 10px",
+                border: "1px solid #cfd5de",
+                borderRadius: 6,
+                fontSize: 13,
+              }}
+            />
+          )}
+        </div>
         {hasFilter && (
           <button
             type="button"
             className="sp-btn sp-btn-outline sp-btn-sm"
             onClick={() => {
               setFilters({});
+              setSearch("");
               setPage(1);
             }}
           >

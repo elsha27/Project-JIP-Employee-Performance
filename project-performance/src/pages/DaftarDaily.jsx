@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useCallback } from "react";
+import { Fragment, useState, useEffect, useMemo, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import Header from "../components/header";
 import Footer from "../components/footer";
@@ -111,10 +111,65 @@ const matches = (column, row, filter) => {
 };
 
 // =====================================================
-// KOLOM DAILY ADMIN
+// DAILY ADMIN & DRAFTER (satu pengiriman daily = satu baris, detail di dropdown)
 // =====================================================
 
-const adminColumns = (batchMap) => [
+// label segment: "no_segment. segment_desc"
+const segmentLabelOf = (item, segmentMap) => {
+  const list = segmentMap[normalizeWorkOrder(item.work_order)] ?? [];
+  const seg =
+    list.find((x) => String(x.spk_number) === String(item.spk_number)) ?? list[0];
+  if (!seg) return String(item.work_order ?? "-");
+  return `${seg.no_segment}. ${seg.segment_desc ?? "-"}`;
+};
+
+// Admin dan Drafter memakai tabel daily_report_office yang sama (dibedakan report_role)
+const groupDailyRows = (rows, role) => {
+  const groups = new Map();
+
+  rows
+    .filter((r) => String(r.report_role ?? "ADMIN").toUpperCase() === role)
+    .forEach((r) => {
+      const key = `${r.no_batch}|${String(r.report_date ?? "").slice(0, 10)}`;
+
+      if (!groups.has(key)) {
+        groups.set(key, {
+          key,
+          no_batch: r.no_batch,
+          report_date: r.report_date,
+          clock_in: r.clock_in,
+          clock_out: r.clock_out,
+          created_at: r.created_at,
+          items: [],
+          others: [],
+        });
+      }
+
+      const g = groups.get(key);
+      if (r.created_at && (!g.created_at || r.created_at > g.created_at)) {
+        g.created_at = r.created_at;
+      }
+      if (r.work_order != null || r.spk_number != null) g.items.push(r);
+      if (r.notes_other_activities) g.others.push(r.notes_other_activities);
+    });
+
+  return [...groups.values()].sort(
+    (a, b) =>
+      String(b.report_date).localeCompare(String(a.report_date)) ||
+      String(b.created_at ?? "").localeCompare(String(a.created_at ?? "")),
+  );
+};
+
+// teks pencarian No. SPK + segment (semua segment pada daily itu)
+const dailySearchText = (group, segmentMap) =>
+  [
+    ...group.items.map((x) => x.spk_number),
+    ...group.items.map((x) => segmentLabelOf(x, segmentMap)),
+  ]
+    .filter((v) => v != null && v !== "")
+    .join(" | ");
+
+const dailyColumns = (batchMap) => [
   {
     key: "employee_name",
     label: "Nama karyawan",
@@ -144,66 +199,6 @@ const adminColumns = (batchMap) => [
     get: (r) => hhmm(r.clock_out),
   },
   {
-    key: "spk_number",
-    label: "No. SPK",
-    type: "text",
-    get: (r) => r.spk_number ?? "",
-  },
-  {
-    key: "work_order",
-    label: "Work order",
-    type: "text",
-    get: (r) => r.work_order ?? "",
-  },
-  {
-    key: "start_joint",
-    label: "Joint awal",
-    type: "number",
-    filter: false,
-    get: (r) => r.start_joint ?? "",
-  },
-  {
-    key: "end_joint",
-    label: "Joint akhir",
-    type: "number",
-    filter: false,
-    get: (r) => r.end_joint ?? "",
-  },
-  {
-    key: "status_report",
-    label: "Status",
-    type: "select",
-    get: (r) => r.status_report ?? "",
-  },
-  {
-    key: "progress",
-    label: "Progress (%)",
-    type: "number",
-    filter: false,
-    get: (r) => r.progress ?? "",
-  },
-  {
-    key: "notes_report",
-    label: "Catatan",
-    type: "text",
-    filter: false,
-    get: (r) => r.notes_report ?? "",
-  },
-  {
-    key: "other_activities",
-    label: "Kegiatan lain",
-    type: "select",
-    filter: false,
-    get: (r) => r.other_activities ?? "",
-  },
-  {
-    key: "notes_other_activities",
-    label: "Ket. kegiatan lain",
-    type: "text",
-    filter: false,
-    get: (r) => r.notes_other_activities ?? "",
-  },
-  {
     key: "created_at",
     label: "Dikirim pada",
     type: "date",
@@ -212,6 +207,79 @@ const adminColumns = (batchMap) => [
     render: (r) => fmtDateTime(r.created_at),
   },
 ];
+
+const renderDailyDetail = (group, segmentMap) => {
+  const dash = (v) => (v === "" || v == null ? "-" : v);
+
+  return (
+    <div className="dl-detail">
+      {group.items.length === 0 ? (
+        <div className="dl-detail-empty">Tidak ada pekerjaan SPK pada daily ini.</div>
+      ) : (
+        <table className="dl-detail-table">
+          <thead>
+            <tr>
+              {["No. SPK", "Segment", "Joint awal", "Joint akhir", "Status", "Progress (%)", "Catatan"].map(
+                (h) => (
+                  <th key={h}>{h}</th>
+                ),
+              )}
+            </tr>
+          </thead>
+          <tbody>
+            {group.items.map((item, idx) => {
+              const spots = Array.isArray(item.spot_names) ? item.spot_names : [];
+              return (
+                <tr key={item.daily_admin_id ?? idx}>
+                  <td>{dash(item.spk_number)}</td>
+                  <td>
+                    {segmentLabelOf(item, segmentMap)}
+                    {spots.length > 0 && (
+                      <div className="dl-spots">
+                        {spots.map((name, k) => (
+                          <div key={k}>
+                            Spot {k + 1}: {name}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </td>
+                  <td>{dash(item.start_joint)}</td>
+                  <td>{dash(item.end_joint)}</td>
+                  <td>{dash(item.status_report)}</td>
+                  <td>{dash(item.progress)}</td>
+                  <td className="dl-notes">{dash(item.notes_report)}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      )}
+
+      {group.others.length > 0 && (
+        <div className="dl-detail-others">
+          <strong>Kegiatan lain:</strong> {group.others.join("; ")}
+        </div>
+      )}
+    </div>
+  );
+};
+
+// Supabase hanya memberi 1000 baris per request, jadi data dibaca per halaman sampai habis.
+// buildQuery harus mengembalikan query BARU tiap dipanggil dan punya .order() yang tetap.
+const fetchAllPages = async (buildQuery) => {
+  const pageSize = 1000;
+  const all = [];
+
+  for (let from = 0; ; from += pageSize) {
+    const { data, error } = await buildQuery().range(from, from + pageSize - 1);
+    if (error) return { data: null, error };
+    all.push(...(data ?? []));
+    if (!data || data.length < pageSize) break;
+  }
+
+  return { data: all, error: null };
+};
 
 // =====================================================
 // KOLOM DAILY LAPANGAN
@@ -367,13 +435,24 @@ const fieldColumns = (batchMap, segmentMap) => [
 // KOMPONEN DATA TABLE
 // =====================================================
 
-function DataTable({ columns, rows, emptyText }) {
+function DataTable({
+  columns,
+  rows,
+  emptyText,
+  rowKey,
+  renderDetail,
+  searchGet,
+  searchPlaceholder = "Cari...",
+}) {
   const [filters, setFilters] = useState({});
   const [sort, setSort] = useState({
     key: null,
     dir: "asc",
   });
   const [page, setPage] = useState(1);
+  const [openRows, setOpenRows] = useState({});
+  const [search, setSearch] = useState("");
+  const extraCols = renderDetail ? 2 : 1; // kolom No (+ kolom buka detail)
 
   const selectOptions = useMemo(() => {
     const out = {};
@@ -392,8 +471,11 @@ function DataTable({ columns, rows, emptyText }) {
   }, [columns, rows]);
 
   const filtered = useMemo(() => {
-    let data = rows.filter((r) =>
-      columns.every((c) => matches(c, r, filters[c.key])),
+    const needle = search.trim().toLowerCase();
+    let data = rows.filter(
+      (r) =>
+        columns.every((c) => matches(c, r, filters[c.key])) &&
+        (!searchGet || !needle || searchGet(r).toLowerCase().includes(needle)),
     );
 
     if (sort.key) {
@@ -424,7 +506,7 @@ function DataTable({ columns, rows, emptyText }) {
     }
 
     return data;
-  }, [rows, columns, filters, sort]);
+  }, [rows, columns, filters, sort, search, searchGet]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const current = Math.min(page, totalPages);
@@ -434,7 +516,8 @@ function DataTable({ columns, rows, emptyText }) {
     current * PAGE_SIZE,
   );
 
-  const hasFilter = Object.values(filters).some((f) => !isEmptyFilter(f));
+  const hasFilter =
+    Object.values(filters).some((f) => !isEmptyFilter(f)) || search !== "";
 
   const setText = (key, value) => {
     setFilters((f) => ({
@@ -550,9 +633,24 @@ function DataTable({ columns, rows, emptyText }) {
   return (
     <>
       <div className="dl-toolbar">
-        <span>
-          {filtered.length} dari {rows.length} data
-        </span>
+        <div className="dl-toolbar-left">
+          <span>
+            {filtered.length} dari {rows.length} data
+          </span>
+
+          {searchGet && (
+            <input
+              type="text"
+              className="dl-search"
+              placeholder={searchPlaceholder}
+              value={search}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setPage(1);
+              }}
+            />
+          )}
+        </div>
 
         {hasFilter && (
           <button
@@ -560,6 +658,7 @@ function DataTable({ columns, rows, emptyText }) {
             className="df-btn-outline"
             onClick={() => {
               setFilters({});
+              setSearch("");
               setPage(1);
             }}
           >
@@ -573,6 +672,7 @@ function DataTable({ columns, rows, emptyText }) {
           <thead>
             <tr>
               <th className="dl-no">No</th>
+              {renderDetail && <th className="dl-no" />}
               {columns.map((c) => (
                 <th
                   key={c.key}
@@ -593,6 +693,7 @@ function DataTable({ columns, rows, emptyText }) {
 
             <tr className="dl-filter-row">
               <th />
+              {renderDetail && <th />}
               {columns.map((c) => (
                 <th key={c.key}>{renderFilter(c)}</th>
               ))}
@@ -602,36 +703,61 @@ function DataTable({ columns, rows, emptyText }) {
           <tbody>
             {pageRows.length === 0 ? (
               <tr>
-                <td colSpan={columns.length + 1} className="dl-empty">
+                <td colSpan={columns.length + extraCols} className="dl-empty">
                   {rows.length === 0
                     ? emptyText
                     : "Tidak ada data yang cocok dengan filter."}
                 </td>
               </tr>
             ) : (
-              pageRows.map((r, idx) => (
-                <tr
-                  key={r.daily_admin_id ?? r.id ?? idx}
-                  className={isAttendanceRow(r) ? "dl-row-attendance" : undefined}
-                >
-                  <td className="dl-no">
-                    {(current - 1) * PAGE_SIZE + idx + 1}
-                  </td>
+              pageRows.map((r, idx) => {
+                const key = rowKey ? rowKey(r) : (r.daily_admin_id ?? r.id ?? idx);
+                const isOpen = !!openRows[key];
 
-                  {columns.map((c) => {
-                    const v = c.render ? c.render(r) : c.get(r);
-
-                    return (
-                      <td
-                        key={c.key}
-                        className={c.key === "notes" ? "dl-notes" : undefined}
-                      >
-                        {v === "" || v == null ? "-" : v}
+                return (
+                  <Fragment key={key}>
+                    <tr className={isAttendanceRow(r) ? "dl-row-attendance" : undefined}>
+                      <td className="dl-no">
+                        {(current - 1) * PAGE_SIZE + idx + 1}
                       </td>
-                    );
-                  })}
-                </tr>
-              ))
+
+                      {renderDetail && (
+                        <td className="dl-no">
+                          <button
+                            type="button"
+                            className="dl-expand"
+                            aria-label={isOpen ? "Tutup detail" : "Buka detail"}
+                            onClick={() =>
+                              setOpenRows((o) => ({ ...o, [key]: !o[key] }))
+                            }
+                          >
+                            {isOpen ? "▾" : "▸"}
+                          </button>
+                        </td>
+                      )}
+
+                      {columns.map((c) => {
+                        const v = c.render ? c.render(r) : c.get(r);
+
+                        return (
+                          <td
+                            key={c.key}
+                            className={c.key === "notes" ? "dl-notes" : undefined}
+                          >
+                            {v === "" || v == null ? "-" : v}
+                          </td>
+                        );
+                      })}
+                    </tr>
+
+                    {renderDetail && isOpen && (
+                      <tr className="dl-detail-row">
+                        <td colSpan={columns.length + extraCols}>{renderDetail(r)}</td>
+                      </tr>
+                    )}
+                  </Fragment>
+                );
+              })
             )}
           </tbody>
         </table>
@@ -692,26 +818,39 @@ function DaftarDaily() {
 
     try {
       const [adm, fld, emp, seg] = await Promise.all([
-        supabase
-          .from("daily_report_office")
-          .select("*")
-          .order("report_date", { ascending: false })
-          .order("created_at", { ascending: false }),
+        fetchAllPages(() =>
+          supabase
+            .from("daily_report_office")
+            .select("*")
+            .order("report_date", { ascending: false })
+            .order("created_at", { ascending: false })
+            .order("daily_admin_id", { ascending: false }),
+        ),
 
-        supabase
-          .from("field_daily_reports")
-          .select("*")
-          .order("report_date", { ascending: false })
-          .order("created_at", { ascending: false }),
+        fetchAllPages(() =>
+          supabase
+            .from("field_daily_reports")
+            .select("*")
+            .order("report_date", { ascending: false })
+            .order("created_at", { ascending: false })
+            .order("id", { ascending: false }),
+        ),
 
-        supabase
-          .from("employees")
-          .select("no_batch, employee_name, user_id"),
+        fetchAllPages(() =>
+          supabase
+            .from("employees")
+            .select("no_batch, employee_name, user_id")
+            .order("no_batch"),
+        ),
 
-        supabase
-          .from("segments")
-          .select("work_order, no_segment, segment_desc")
-          .order("no_segment", { ascending: true }),
+        fetchAllPages(() =>
+          supabase
+            .from("segments")
+            .select("work_order, spk_number, no_segment, segment_desc")
+            .order("no_segment", { ascending: true })
+            .order("work_order", { ascending: true })
+            .order("spk_number", { ascending: true }),
+        ),
       ]);
 
       const errs = [
@@ -767,7 +906,7 @@ function DaftarDaily() {
         const pos = normalizePosition(me?.employee_position);
 
         setPosition(pos);
-        setTab(pos === "pmcow" ? "lapangan" : "admin");
+        setTab(pos === "pmcow" ? "lapangan" : pos === "drafter" ? "drafter" : "admin");
       } catch (err) {
         console.error("Gagal mengambil posisi user:", err);
       }
@@ -802,6 +941,7 @@ function DaftarDaily() {
       }
 
       map[key].push({
+        spk_number: segment.spk_number,
         no_segment: segment.no_segment,
         segment_desc: segment.segment_desc,
       });
@@ -818,7 +958,16 @@ function DaftarDaily() {
   // MEMBUAT KOLOM
   // ===================================================
 
-  const adminCols = useMemo(() => adminColumns(batchMap), [batchMap]);
+  const adminGroups = useMemo(() => groupDailyRows(adminRows, "ADMIN"), [adminRows]);
+  const drafterGroups = useMemo(
+    () => groupDailyRows(adminRows, "DRAFTER"),
+    [adminRows],
+  );
+
+  const dailyCols = useMemo(
+    () => dailyColumns(batchMap),
+    [batchMap],
+  );
 
   const fieldCols = useMemo(
     () => fieldColumns(batchMap, segmentMap),
@@ -837,7 +986,6 @@ function DaftarDaily() {
     });
   };
 
-  const isAdmin = tab === "admin";
   const formTarget = FORM_BY_POSITION[position];
 
   // ===================================================
@@ -884,27 +1032,23 @@ function DaftarDaily() {
             {/* TAB DAILY */}
 
             <div className="dl-tabs" role="tablist">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={isAdmin}
-                className={isAdmin ? "dl-tab active" : "dl-tab"}
-                onClick={() => setTab("admin")}
-              >
-                Daily Admin
-                <span className="dl-count">{adminRows.length}</span>
-              </button>
-
-              <button
-                type="button"
-                role="tab"
-                aria-selected={!isAdmin}
-                className={!isAdmin ? "dl-tab active" : "dl-tab"}
-                onClick={() => setTab("lapangan")}
-              >
-                Daily Lapangan
-                <span className="dl-count">{fieldRows.length}</span>
-              </button>
+              {[
+                ["admin", "Daily Admin", adminGroups.length],
+                ["drafter", "Daily Drafter", drafterGroups.length],
+                ["lapangan", "Daily Lapangan", fieldRows.length],
+              ].map(([id, label, count]) => (
+                <button
+                  key={id}
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === id}
+                  className={tab === id ? "dl-tab active" : "dl-tab"}
+                  onClick={() => setTab(id)}
+                >
+                  {label}
+                  <span className="dl-count">{count}</span>
+                </button>
+              ))}
             </div>
 
             {/* PESAN ERROR */}
@@ -919,12 +1063,27 @@ function DaftarDaily() {
 
             {loading ? (
               <p className="dl-loading">Memuat data...</p>
-            ) : isAdmin ? (
+            ) : tab === "admin" ? (
               <DataTable
                 key="admin"
-                columns={adminCols}
-                rows={adminRows}
+                columns={dailyCols}
+                rows={adminGroups}
+                rowKey={(r) => r.key}
+                renderDetail={(r) => renderDailyDetail(r, segmentMap)}
+                searchGet={(r) => dailySearchText(r, segmentMap)}
+                searchPlaceholder="Cari No. SPK / segment..."
                 emptyText="Belum ada daily admin yang diinput."
+              />
+            ) : tab === "drafter" ? (
+              <DataTable
+                key="drafter"
+                columns={dailyCols}
+                rows={drafterGroups}
+                rowKey={(r) => r.key}
+                renderDetail={(r) => renderDailyDetail(r, segmentMap)}
+                searchGet={(r) => dailySearchText(r, segmentMap)}
+                searchPlaceholder="Cari No. SPK / segment..."
+                emptyText="Belum ada daily drafter yang diinput."
               />
             ) : (
               <DataTable
@@ -1005,6 +1164,21 @@ function DaftarDaily() {
           margin-bottom: 8px;
           font-size: 14px;
           color: #5b6573;
+        }
+
+        .dl-toolbar-left {
+          display: flex;
+          align-items: center;
+          gap: 12px;
+          flex-wrap: wrap;
+        }
+
+        .dl-search {
+          min-width: 260px;
+          padding: 5px 10px;
+          border: 1px solid #cfd5de;
+          border-radius: 6px;
+          font-size: 13px;
         }
 
         .dl-scroll {
@@ -1094,6 +1268,53 @@ function DaftarDaily() {
           gap: 16px;
           margin-top: 14px;
           font-size: 14px;
+        }
+
+        .dl-expand {
+          background: none;
+          border: 0;
+          cursor: pointer;
+          font-size: 14px;
+          color: #43506a;
+        }
+
+        .dl-detail-row td {
+          background: #f8fafc;
+          white-space: normal;
+        }
+
+        .dl-detail {
+          display: grid;
+          gap: 10px;
+          padding: 4px 0;
+        }
+
+        .dl-detail-empty {
+          color: #64748b;
+        }
+
+        .dl-detail-table {
+          width: 100%;
+          border-collapse: collapse;
+          font-size: 13px;
+        }
+
+        .dl-detail-table th,
+        .dl-detail-table td {
+          padding: 6px 8px;
+          border-bottom: 1px solid #e5e9f0;
+          text-align: left;
+          vertical-align: top;
+          white-space: normal;
+        }
+
+        .dl-detail-table thead th {
+          background: #eef2f7;
+        }
+
+        .dl-spots {
+          margin-top: 4px;
+          color: #475569;
         }
 
         .dl-loading {

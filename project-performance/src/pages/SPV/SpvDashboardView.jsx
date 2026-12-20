@@ -1,4 +1,6 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
+// Sesuaikan path ini dengan lokasi supabase di project Anda
+import { supabase } from "../../lib/supabase";
 import AdminPerformance from "./AdminPerformance";
 import DrafterPerformance from "./DrafterPerformance";
 import FieldPerformance from "./FieldPerformance";
@@ -22,42 +24,38 @@ const relTime = (ts) => {
   return new Date(ts).toLocaleDateString("id-ID");
 };
 
-const fmtNum = (n) =>
-  Number(n || 0).toLocaleString("id-ID", { maximumFractionDigits: 1 });
+// const fmtNum = (n) =>
+//   Number(n || 0).toLocaleString("id-ID", { maximumFractionDigits: 1 });
 
 // Laporan lapangan yang hanya mencatat kehadiran (tanpa pekerjaan).
 const isAttendanceReport = (r) =>
   String(r?.work_type ?? "").trim().toLowerCase() === "kehadiran";
 
 /*
-  Segment "on progress" pada satu tahap = segment (SPK + work order) yang sudah
-  dikerjakan tahap itu, tapi status terakhirnya belum Finish.
-  Mengembalikan jumlah segment dan jumlah SPK yang berbeda.
-  Baris tanpa SPK / work order (mis. laporan kehadiran) otomatis dilewati.
+  Segment "on progress" per tahap (alur: Lapangan -> Admin -> Drafter):
+  - Lapangan : segment di tabel segments yang BELUM pernah berstatus Finish di daily lapangan
+  - Admin    : segment yang sudah Finish di lapangan, tapi BELUM Finish di daily admin
+  - Drafter  : segment yang sudah Finish di daily admin, tapi BELUM Finish di daily drafter
+  Segment berkurang dari kolom tahap itu saat tahap tersebut menginput status Finish.
+  Data dibaca per halaman supaya tidak terpotong 1000 baris.
 */
-function onProgress(rows, { spkOf, woOf, statusOf }) {
-  const latest = {};
+// true = segment yang belum pernah diinput lapangan ikut dihitung "on progress" lapangan
+const COUNT_UNSTARTED_FIELD_SEGMENTS = true;
 
-  rows.forEach((r) => {
-    const spk = spkOf(r);
-    const wo = woOf(r);
-    if (!spk || !wo) return;
+const fetchAllPages = async (buildQuery) => {
+  const pageSize = 1000;
+  const all = [];
+  for (let from = 0; ; from += pageSize) {
+    const { data, error } = await buildQuery().range(from, from + pageSize - 1);
+    if (error) throw error;
+    all.push(...(data ?? []));
+    if (!data || data.length < pageSize) break;
+  }
+  return all;
+};
 
-    const key = `${spk}|${wo}`;
-    const stamp = `${String(r.report_date ?? "").slice(0, 10)}|${r.created_at ?? ""}`;
-
-    if (!latest[key] || stamp > latest[key].stamp) {
-      latest[key] = { stamp, spk, status: statusOf(r) };
-    }
-  });
-
-  const active = Object.values(latest).filter((x) => x.status && x.status !== "Finish");
-
-  return {
-    segments: active.length,
-    spk: new Set(active.map((x) => x.spk)).size,
-  };
-}
+const segmentKeyOf = (spk, wo) => `${spk}|${wo}`;
+const isFinish = (status) => String(status ?? "").trim().toLowerCase() === "finish";
 
 /* ================= DONUT CHART ================= */
 
@@ -108,7 +106,7 @@ function Donut({ parts = [] }) {
         </text>
 
         <text x="90" y="108" textAnchor="middle" className="sp-axis">
-          laporan
+          REPORT
         </text>
       </svg>
 
@@ -141,40 +139,83 @@ export default function SpvDashboardView({
     if (reportRole === "ADMIN" || reportRole === "DRAFTER") return reportRole === "DRAFTER";
     return String(employeeMap[String(r.no_batch)]?.position ?? "").trim().toUpperCase() === "DRAFTER";
   };
-  const isAdminRow = (r) => !isDrafterRow(r);
+  // const isAdminRow = (r) => !isDrafterRow(r);
 
   /* ================= KARTU STATISTIK ================= */
+
+  const [progress, setProgress] = useState({ field: 0, admin: 0, drafter: 0 });
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const [segmentRows, fieldRowsAll, officeRows] = await Promise.all([
+          fetchAllPages(() => supabase.from("segments").select("spk_number, work_order").order("work_order")),
+          fetchAllPages(() =>
+            supabase.from("field_daily_reports").select("spk_no, work_order, status").order("id"),
+          ),
+          fetchAllPages(() =>
+            supabase
+              .from("daily_report_office")
+              .select("spk_number, work_order, status_report, report_role, no_batch")
+              .order("daily_admin_id"),
+          ),
+        ]);
+
+        const fieldFinished = new Set();
+        const fieldSeen = new Set();
+        fieldRowsAll.forEach((r) => {
+          if (!r.spk_no || !r.work_order) return;
+          const key = segmentKeyOf(r.spk_no, r.work_order);
+          fieldSeen.add(key);
+          if (isFinish(r.status)) fieldFinished.add(key);
+        });
+
+        const adminFinished = new Set();
+        const drafterFinished = new Set();
+        officeRows.forEach((r) => {
+          if (!r.spk_number || !r.work_order || !isFinish(r.status_report)) return;
+          const key = segmentKeyOf(r.spk_number, r.work_order);
+          (isDrafterRow(r) ? drafterFinished : adminFinished).add(key);
+        });
+
+        const allKeys = new Set(
+          segmentRows.filter((x) => x.spk_number && x.work_order).map((x) => segmentKeyOf(x.spk_number, x.work_order)),
+        );
+        // segment lapangan yang tidak ada di tabel segments tetap dihitung
+        fieldSeen.forEach((key) => allKeys.add(key));
+
+        const fieldOnProgress = [...allKeys].filter(
+          (key) => !fieldFinished.has(key) && (COUNT_UNSTARTED_FIELD_SEGMENTS || fieldSeen.has(key)),
+        ).length;
+        const adminOnProgress = [...fieldFinished].filter((key) => !adminFinished.has(key)).length;
+        const drafterOnProgress = [...adminFinished].filter((key) => !drafterFinished.has(key)).length;
+
+        if (!cancelled) {
+          setProgress({ field: fieldOnProgress, admin: adminOnProgress, drafter: drafterOnProgress });
+        }
+      } catch (err) {
+        console.error("Gagal menghitung segment on progress:", err);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [updatedAt]);
 
   const stats = useMemo(() => {
     const pos = (e) => String(e.employee_position ?? "").trim().toLowerCase();
     const active = employees.filter((e) => e.is_active !== false);
-
     return {
       employees: active.length,
       crew: active.filter((e) => pos(e) === "crew").length,
       pmcow: active.filter((e) => pos(e) === "pmcow").length,
-
-      // lapangan: status pekerjaan terakhir per segment belum Finish
-      field: onProgress(fieldReports, {
-        spkOf: (r) => r.spk_no,
-        woOf: (r) => r.work_order,
-        statusOf: (r) => r.status,
-      }),
-
-      // admin & drafter: daily di tabel yang sama, dibedakan oleh posisi karyawan
-      admin: onProgress(adminReports.filter(isAdminRow), {
-        spkOf: (r) => r.spk_number,
-        woOf: (r) => r.work_order,
-        statusOf: (r) => r.status_report,
-      }),
-      drafter: onProgress(adminReports.filter(isDrafterRow), {
-        spkOf: (r) => r.spk_number,
-        woOf: (r) => r.work_order,
-        statusOf: (r) => r.status_report,
-      }),
+      field: { segments: progress.field },
+      admin: { segments: progress.admin },
+      drafter: { segments: progress.drafter },
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [employees, fieldReports, adminReports, employeeMap]);
+  }, [employees, progress]);
 
   /* ================= DONUT STATUS PEKERJAAN ================= */
 
@@ -266,9 +307,6 @@ export default function SpvDashboardView({
           <div>
             <div className="sp-stat-label">TOTAL KARYAWAN</div>
             <div className="sp-stat-value">{stats.employees}</div>
-            <div className="sp-stat-sub">
-              {stats.crew} crew · {stats.pmcow} PMCOW
-            </div>
           </div>
         </div>
 
@@ -280,7 +318,7 @@ export default function SpvDashboardView({
           <div>
             <div className="sp-stat-label">LAPANGAN ON PROGRESS</div>
             <div className="sp-stat-value">{stats.field.segments}</div>
-            <div className="sp-stat-sub">segment · {stats.field.spk} SPK</div>
+            <div className="sp-stat-sub">segment</div>
           </div>
         </div>
 
@@ -292,7 +330,7 @@ export default function SpvDashboardView({
           <div>
             <div className="sp-stat-label">ADMIN ON PROGRESS</div>
             <div className="sp-stat-value">{stats.admin.segments}</div>
-            <div className="sp-stat-sub">segment · {stats.admin.spk} SPK</div>
+            <div className="sp-stat-sub">segment</div>
           </div>
         </div>
 
@@ -304,7 +342,7 @@ export default function SpvDashboardView({
           <div>
             <div className="sp-stat-label">DRAFTER ON PROGRESS</div>
             <div className="sp-stat-value">{stats.drafter.segments}</div>
-            <div className="sp-stat-sub">segment · {stats.drafter.spk} SPK</div>
+            <div className="sp-stat-sub">segment</div>
           </div>
         </div>
       </div>
