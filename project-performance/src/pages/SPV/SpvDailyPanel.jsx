@@ -176,7 +176,78 @@ const renderDailyDetail = (group, segmentMap) => {
   );
 };
 
-const fieldColumns = (batchMap, segmentMap) => [
+// Jenis kerja khusus pada daily lapangan.
+const isAttendanceRow = (r) =>
+  String(r?.work_type ?? "").trim().toLowerCase() === "kehadiran";
+
+/* Satu pengiriman daily lapangan (PMCOW + tanggal) menjadi satu baris;
+   rincian SPK / segment / joint ada di dropdown detail. */
+const groupFieldRows = (rows) => {
+  const groups = new Map();
+
+  rows.forEach((r) => {
+    const date = String(r.report_date ?? "").slice(0, 10);
+    const key = `${r.batch_pmcow ?? ""}|${date}`;
+
+    if (!groups.has(key)) {
+      groups.set(key, {
+        key,
+        batch_pmcow: r.batch_pmcow,
+        report_date: r.report_date,
+        clock_in: "",
+        clock_out: "",
+        created_at: r.created_at,
+        items: [],
+      });
+    }
+
+    const g = groups.get(key);
+    if (r.created_at && (!g.created_at || r.created_at > g.created_at)) {
+      g.created_at = r.created_at;
+    }
+
+    // Jam datang = mulai paling awal, jam pulang = selesai paling akhir
+    const s = hhmm(r.work_start);
+    const e = hhmm(r.work_end);
+    if (s && (!g.clock_in || s < g.clock_in)) g.clock_in = s;
+    if (e && (!g.clock_out || e > g.clock_out)) g.clock_out = e;
+
+    g.items.push(r);
+  });
+
+  return [...groups.values()].sort(
+    (a, b) =>
+      String(b.report_date).localeCompare(String(a.report_date)) ||
+      String(b.created_at ?? "").localeCompare(String(a.created_at ?? "")),
+  );
+};
+
+// label segment: "no_segment. segment_desc"
+const fieldSegmentLabel = (r, segmentMap) =>
+  isAttendanceRow(r)
+    ? "Kehadiran"
+    : segmentLabelOf({ work_order: r.work_order, spk_number: r.spk_no }, segmentMap);
+
+// pencarian: No. SPK, work order, segment, kode crew, anggota crew
+const fieldSearchText = (group, segmentMap) =>
+  group.items
+    .flatMap((x) => [
+      x.spk_no,
+      x.work_order,
+      fieldSegmentLabel(x, segmentMap),
+      x.crew_code,
+      Array.isArray(x.crew_names) ? x.crew_names.join(" ") : x.crew_names,
+    ])
+    .filter((v) => v != null && v !== "")
+    .join(" | ");
+
+const fieldGroupColumns = (batchMap) => [
+  {
+    key: "employee_name",
+    label: "Nama karyawan",
+    type: "select",
+    get: (r) => batchMap[r.batch_pmcow]?.employee_name ?? r.batch_pmcow ?? "",
+  },
   {
     key: "report_date",
     label: "Tanggal",
@@ -186,122 +257,18 @@ const fieldColumns = (batchMap, segmentMap) => [
     render: (r) => fmtDate(r.report_date),
   },
   {
-    key: "crew_code",
-    label: "Kode crew",
-    type: "text",
-    get: (r) => r.crew_code ?? "",
-  },
-  {
-    key: "crew_names",
-    label: "Anggota crew",
-    type: "text",
-    get: (r) =>
-      Array.isArray(r.crew_names)
-        ? r.crew_names.join(", ")
-        : (r.crew_names ?? ""),
-  },
-  {
-    key: "batch_pmcow",
-    label: "Nama PMCOW",
-    type: "select",
-    get: (r) =>
-      batchMap[r.batch_pmcow]?.employee_name ?? r.batch_pmcow ?? "",
-  },
-  {
-    key: "permit_no",
-    label: "No. permit",
-    type: "text",
-    get: (r) => r.permit_no ?? "",
-  },
-  {
-    key: "spk_no",
-    label: "No. SPK",
-    type: "text",
-    get: (r) => r.spk_no ?? "",
-  },
-  {
-    key: "work_order",
-    label: "Work order",
-    type: "text",
-    get: (r) => r.work_order ?? "",
-  },
-  {
-    key: "area",
-    label: "Area",
-    type: "text",
-    get: (r) => (r.area ?? "").trim(),
-  },
-  {
-    key: "segments",
-    label: "Nomor Segment",
-    type: "text",
-    get: (r) => {
-      const list = segmentMap[String(r.work_order ?? "").trim()] ?? [];
-
-      if (list.length === 0) return "-";
-
-      return list
-        .map((s) => `Segment ${s.no_segment} - ${s.segment_desc ?? "-"}`)
-        .join("; ");
-    },
-  },
-  {
-    key: "work_type",
-    label: "Jenis kerja",
-    type: "select",
-    get: (r) => r.work_type ?? "",
-  },
-  {
-    key: "work_start",
-    label: "Mulai",
+    key: "clock_in",
+    label: "Jam datang",
     type: "time",
     filter: false,
-    get: (r) => hhmm(r.work_start),
+    get: (r) => r.clock_in,
   },
   {
-    key: "work_end",
-    label: "Selesai",
+    key: "clock_out",
+    label: "Jam pulang",
     type: "time",
     filter: false,
-    get: (r) => hhmm(r.work_end),
-  },
-  {
-    key: "overtime",
-    label: "Lembur",
-    type: "select",
-    options: ["Ya", "Tidak"],
-    get: (r) => (r.overtime ? "Ya" : "Tidak"),
-  },
-  {
-    key: "job",
-    label: "Jumlah Job",
-    type: "number",
-    get: (r) => r.job ?? 0,
-  },
-  {
-    key: "total_joints",
-    label: "Total Joint",
-    type: "number",
-    get: (r) => r.total_joints ?? 0,
-  },
-  {
-    key: "total_length",
-    label: "Total Panjang",
-    type: "number",
-    get: (r) => (r.total_length == null ? "" : Number(r.total_length)),
-  },
-  {
-    key: "notes",
-    label: "Catatan",
-    type: "text",
-    filter: false,
-    get: (r) => r.notes ?? "",
-  },
-  {
-    key: "status",
-    label: "Status",
-    type: "select",
-    get: (r) => r.status ?? "",
+    get: (r) => r.clock_out,
   },
   {
     key: "created_at",
@@ -312,6 +279,59 @@ const fieldColumns = (batchMap, segmentMap) => [
     render: (r) => fmtDateTime(r.created_at),
   },
 ];
+
+const renderFieldDetail = (group, segmentMap) => {
+  const dash = (v) => (v === "" || v == null ? "-" : v);
+
+  const crewCodes = [
+    ...new Set(group.items.map((x) => x.crew_code).filter(Boolean)),
+  ];
+  const crewNames = [
+    ...new Set(
+      group.items.flatMap((x) =>
+        Array.isArray(x.crew_names) ? x.crew_names : x.crew_names ? [x.crew_names] : [],
+      ),
+    ),
+  ];
+
+  return (
+    <div style={detailStyles.wrap}>
+      <table style={detailStyles.table}>
+        <thead>
+          <tr>
+            {["No. SPK", "Segment", "Joint awal", "Joint akhir", "Status", "Catatan"].map((h) => (
+              <th key={h} style={detailStyles.cell}>
+                {h}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {group.items.map((r, idx) => (
+            <tr
+              key={r.id ?? idx}
+              style={isAttendanceRow(r) ? { background: "#fffbeb" } : undefined}
+            >
+              <td style={detailStyles.cell}>{dash(r.spk_no)}</td>
+              <td style={detailStyles.cell}>{fieldSegmentLabel(r, segmentMap)}</td>
+              <td style={detailStyles.cell}>{dash(r.start_joint)}</td>
+              <td style={detailStyles.cell}>{dash(r.end_joint)}</td>
+              <td style={detailStyles.cell}>{dash(r.status)}</td>
+              <td style={detailStyles.cell}>{dash(r.notes)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+
+      {(crewCodes.length > 0 || crewNames.length > 0) && (
+        <div>
+          <strong>Crew:</strong> {crewCodes.join(", ") || "-"}
+          {crewNames.length > 0 && <> — {crewNames.join(", ")}</>}
+        </div>
+      )}
+    </div>
+  );
+};
 
 const styles = {
   head: {
@@ -430,10 +450,9 @@ export default function SpvDailyPanel({
 
   const dailyCols = useMemo(() => dailyColumns(batchMap), [batchMap]);
 
-  const fieldCols = useMemo(
-    () => fieldColumns(batchMap, segmentMap),
-    [batchMap, segmentMap],
-  );
+  const fieldGroups = useMemo(() => groupFieldRows(fieldSource), [fieldSource]);
+
+  const fieldCols = useMemo(() => fieldGroupColumns(batchMap), [batchMap]);
 
 return (
   <>
@@ -486,7 +505,7 @@ return (
           {[
             ["admin", "Daily Admin", adminGroups.length],
             ["drafter", "Daily Drafter", drafterGroups.length],
-            ["lapangan", "Daily Lapangan", fieldSource.length],
+            ["lapangan", "Daily Lapangan", fieldGroups.length],
           ].map(([id, label, count]) => (
             <button
               key={id}
@@ -531,8 +550,11 @@ return (
           <DataTable
             key="lapangan"
             columns={fieldCols}
-            rows={fieldSource}
-            rowKey={(r) => r.id}
+            rows={fieldGroups}
+            rowKey={(r) => r.key}
+            renderDetail={(r) => renderFieldDetail(r, segmentMap)}
+            searchGet={(r) => fieldSearchText(r, segmentMap)}
+            searchPlaceholder="Cari No. SPK / segment / crew..."
             emptyText="Belum ada daily lapangan yang diinput."
           />
         )}

@@ -1,3 +1,4 @@
+
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { calculateFieldPerformance } from "../../lib/PerformanceField";
 import { statusToneOf } from "../../lib/officePerformanceShared";
@@ -6,13 +7,19 @@ import { statusToneOf } from "../../lib/officePerformanceShared";
 
 const PAGE_SIZE = 10;
 
-const fmtPeriod = (period) =>
-  period
-    ? new Date(`${period}-01T12:00:00`).toLocaleDateString("id-ID", {
-        month: "long",
-        year: "numeric",
-      })
-    : "-";
+const fmtPeriod = (period) => {
+  if (!period) return "-";
+
+  const month = String(period).slice(0, 7);
+
+  return new Date(`${month}-01T12:00:00`).toLocaleDateString(
+    "id-ID",
+    {
+      month: "long",
+      year: "numeric",
+    },
+  );
+};
 
 const num = (value, digits = 2) =>
   Number(value ?? 0).toLocaleString("id-ID", {
@@ -39,9 +46,14 @@ function Pager({ page, count, onChange }) {
       </span>
 
       <div>
-        <button type="button" disabled={page <= 1} onClick={() => onChange(1)}>
+        <button
+          type="button"
+          disabled={page <= 1}
+          onClick={() => onChange(1)}
+        >
           «
         </button>
+
         <button
           type="button"
           disabled={page <= 1}
@@ -49,9 +61,11 @@ function Pager({ page, count, onChange }) {
         >
           ‹
         </button>
+
         <strong>
           {page} / {pages}
         </strong>
+
         <button
           type="button"
           disabled={page >= pages}
@@ -59,6 +73,7 @@ function Pager({ page, count, onChange }) {
         >
           ›
         </button>
+
         <button
           type="button"
           disabled={page >= pages}
@@ -73,7 +88,10 @@ function Pager({ page, count, onChange }) {
 
 /* ---------------- KOMPONEN ---------------- */
 
-function FieldPerformance({ employeeMap = {}, onRefreshKey = 0 }) {
+function FieldPerformance({
+  employeeMap = {},
+  onRefreshKey = 0,
+}) {
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -90,9 +108,13 @@ function FieldPerformance({ employeeMap = {}, onRefreshKey = 0 }) {
 
     try {
       const data = await calculateFieldPerformance();
+
       setRows(data ?? []);
     } catch (err) {
-      setError(err?.message || "Gagal memuat data performa.");
+      setError(
+        err?.message || "Gagal memuat data performa.",
+      );
+
       setRows([]);
     } finally {
       setLoading(false);
@@ -107,7 +129,11 @@ function FieldPerformance({ employeeMap = {}, onRefreshKey = 0 }) {
 
   const periods = useMemo(
     () =>
-      [...new Set(rows.map((r) => r.period).filter(Boolean))]
+      [...new Set(
+        rows
+          .map((r) => r.period)
+          .filter(Boolean),
+      )]
         .sort()
         .reverse(),
     [rows],
@@ -132,8 +158,13 @@ function FieldPerformance({ employeeMap = {}, onRefreshKey = 0 }) {
 
       if (!q) return true;
 
-      const name = String(r.employee_name ?? r.person_batch ?? "").toLowerCase();
-      const batch = String(r.person_batch ?? "").toLowerCase();
+      const name = String(
+        r.employee_name ?? r.person_batch ?? "",
+      ).toLowerCase();
+
+      const batch = String(
+        r.person_batch ?? "",
+      ).toLowerCase();
 
       return name.includes(q) || batch.includes(q);
     },
@@ -146,7 +177,11 @@ function FieldPerformance({ employeeMap = {}, onRefreshKey = 0 }) {
     return rows
       .filter((r) => r.period === period)
       .filter(matchesSearch)
-      .sort((a, b) => Number(b.total_points) - Number(a.total_points));
+      .sort(
+        (a, b) =>
+          Number(b.total_points) -
+          Number(a.total_points),
+      );
   }, [rows, period, matchesSearch]);
 
   /* ---------------- PERFORMANCE KUMULATIF ---------------- */
@@ -155,7 +190,9 @@ function FieldPerformance({ employeeMap = {}, onRefreshKey = 0 }) {
     const grouped = new Map();
 
     rows.forEach((r) => {
-      const batch = String(r.person_batch ?? "").trim();
+      const batch = String(
+        r.person_batch ?? "",
+      ).trim();
 
       if (!batch) return;
 
@@ -181,35 +218,65 @@ function FieldPerformance({ employeeMap = {}, onRefreshKey = 0 }) {
 
       const employee = grouped.get(batch);
 
-      employee.total_performance += Number(r.performance_score) || 0;
-      employee.total_points += Number(r.total_points) || 0;
-      employee.total_months += 1;
-      employee.total_weekdays_present += Number(r.weekdays_present) || 0;
-      employee.total_overtime_days += Number(r.overtime_days) || 0;
-      employee.total_visual_km += Number(r.visual_km) || 0;
-      employee.total_marking_pairs += Number(r.marking_pairs) || 0;
-      employee.total_savings_earned += Number(r.savings_earned) || 0;
-      employee.total_savings_used += Number(r.savings_used) || 0;
+      employee.total_performance +=
+        Number(r.performance_score) || 0;
 
-      // Saldo tabungan = saldo pada periode terbaru.
+      employee.total_points +=
+        Number(r.total_points) || 0;
+
+      employee.total_months += 1;
+
+      employee.total_weekdays_present +=
+        Number(r.weekdays_present) || 0;
+
+      employee.total_overtime_days +=
+        Number(r.overtime_days) || 0;
+
+      employee.total_visual_km +=
+        Number(r.visual_km) || 0;
+
+      employee.total_marking_pairs +=
+        Number(r.marking_pairs) || 0;
+
+      employee.total_savings_earned +=
+        Number(r.savings_earned) || 0;
+
+      employee.total_savings_used +=
+        Number(r.savings_used) || 0;
+
       if (r.period >= employee.latest_period) {
         employee.latest_period = r.period;
-        employee.savings_balance = Number(r.savings_balance) || 0;
+
+        employee.savings_balance =
+          Number(r.savings_balance) || 0;
       }
 
       employee.monthly_details.push({
         period: r.period,
-        performance_score: Number(r.performance_score) || 0,
-        attendance_pct: Number(r.attendance_pct) || 0,
-        points_pct: Number(r.points_pct) || 0,
-        total_points: Number(r.total_points) || 0,
-        visual_km: Number(r.visual_km) || 0,
-        marking_pairs: Number(r.marking_pairs) || 0,
-        savings_earned: Number(r.savings_earned) || 0,
-        savings_used: Number(r.savings_used) || 0,
-        savings_balance: Number(r.savings_balance) || 0,
-        weekdays_present: Number(r.weekdays_present) || 0,
-        working_days_as_of: Number(r.working_days_as_of ?? r.weekdays) || 0,
+        performance_score:
+          Number(r.performance_score) || 0,
+        attendance_pct:
+          Number(r.attendance_pct) || 0,
+        points_pct:
+          Number(r.points_pct) || 0,
+        total_points:
+          Number(r.total_points) || 0,
+        visual_km:
+          Number(r.visual_km) || 0,
+        marking_pairs:
+          Number(r.marking_pairs) || 0,
+        savings_earned:
+          Number(r.savings_earned) || 0,
+        savings_used:
+          Number(r.savings_used) || 0,
+        savings_balance:
+          Number(r.savings_balance) || 0,
+        weekdays_present:
+          Number(r.weekdays_present) || 0,
+        working_days_as_of:
+          Number(
+            r.working_days_as_of ?? r.weekdays,
+          ) || 0,
       });
     });
 
@@ -217,23 +284,42 @@ function FieldPerformance({ employeeMap = {}, onRefreshKey = 0 }) {
       .filter(matchesSearch)
       .map((item) => ({
         ...item,
-        total_performance: round2(item.total_performance),
+        total_performance: round2(
+          item.total_performance,
+        ),
         total_points: round2(item.total_points),
-        total_visual_km: round2(item.total_visual_km),
-        total_marking_pairs: item.total_marking_pairs,
-        total_savings_earned: round2(item.total_savings_earned),
-        total_savings_used: round2(item.total_savings_used),
-        savings_balance: round2(item.savings_balance),
-        monthly_details: item.monthly_details.sort((a, b) =>
-          a.period.localeCompare(b.period),
+        total_visual_km: round2(
+          item.total_visual_km,
+        ),
+        total_marking_pairs:
+          item.total_marking_pairs,
+        total_savings_earned: round2(
+          item.total_savings_earned,
+        ),
+        total_savings_used: round2(
+          item.total_savings_used,
+        ),
+        savings_balance: round2(
+          item.savings_balance,
+        ),
+        monthly_details: item.monthly_details.sort(
+          (a, b) =>
+            a.period.localeCompare(b.period),
         ),
       }))
       .sort((a, b) => {
-        if (b.total_performance !== a.total_performance) {
-          return b.total_performance - a.total_performance;
+        if (
+          b.total_performance !== a.total_performance
+        ) {
+          return (
+            b.total_performance -
+            a.total_performance
+          );
         }
 
-        return String(a.employee_name ?? "").localeCompare(
+        return String(
+          a.employee_name ?? "",
+        ).localeCompare(
           String(b.employee_name ?? ""),
         );
       })
@@ -246,48 +332,73 @@ function FieldPerformance({ employeeMap = {}, onRefreshKey = 0 }) {
   /* ---------------- RINGKASAN BULANAN ---------------- */
 
   const summary = useMemo(() => {
-    const all = rows.filter((r) => r.period === period);
+    const all = rows.filter(
+      (r) => r.period === period,
+    );
 
     if (all.length === 0) {
-      return { count: 0, avg: 0, top: null };
+      return {
+        count: 0,
+        avg: 0,
+        top: null,
+      };
     }
 
     const avg =
-      all.reduce((sum, r) => sum + (Number(r.total_points) || 0), 0) /
-      all.length;
+      all.reduce(
+        (sum, r) =>
+          sum + (Number(r.total_points) || 0),
+        0,
+      ) / all.length;
 
     const top = [...all].sort(
-      (a, b) => Number(b.total_points) - Number(a.total_points),
+      (a, b) =>
+        Number(b.total_points) -
+        Number(a.total_points),
     )[0];
 
-    return { count: all.length, avg, top };
+    return {
+      count: all.length,
+      avg,
+      top,
+    };
   }, [rows, period]);
 
   /* ---------------- RINGKASAN KUMULATIF ---------------- */
 
   const cumulativeSummary = useMemo(() => {
     if (cumulativeRows.length === 0) {
-      return { count: 0, top: null, total: 0 };
+      return {
+        count: 0,
+        top: null,
+        total: 0,
+      };
     }
 
     return {
       count: cumulativeRows.length,
       top: cumulativeRows[0],
       total: cumulativeRows.reduce(
-        (sum, item) => sum + item.total_performance,
+        (sum, item) =>
+          sum + item.total_performance,
         0,
       ),
     };
   }, [cumulativeRows]);
 
-  /* ---------------- PAGINATION (10 BARIS) ---------------- */
+  /* ---------------- PAGINATION ---------------- */
 
   useEffect(() => {
     setPage(1);
   }, [period, search, activeTab, rows]);
 
   const pageStart = (page - 1) * PAGE_SIZE;
-  const pagedVisible = visible.slice(pageStart, pageStart + PAGE_SIZE);
+
+  const pagedVisible = visible.slice(
+    pageStart,
+    pageStart + PAGE_SIZE,
+  );
+
   const pagedCumulative = cumulativeRows.slice(
     pageStart,
     pageStart + PAGE_SIZE,
@@ -297,22 +408,9 @@ function FieldPerformance({ employeeMap = {}, onRefreshKey = 0 }) {
 
   return (
     <div className="sp-card sp-perf">
-      {/* HEADER */}
-
       <div className="sp-perf-head">
         <div>
           <h3>Performa PMCoW &amp; Crew</h3>
-
-          <p>
-            Nilai performa = 30% kehadiran + 70% poin. UTM / On Plot: tanpa
-            minimal job, maksimal 90 job per hari (job × 1,11).
-            Kelebihan di atas 90 job masuk Tabungan Job masing-masing orang (PMCoW maupun crew, satuan JOB, bukan poin) dan otomatis dipakai saat hari lain kurang dari 90 job.
-            Visual: poin dihitung per km (50 m = 1 km, hasil berkoma dibulatkan
-            ke atas per segment), tanpa target harian. Marking Sleeve: total
-            panjang pipa ÷ 1,2 m = pairs (dibulatkan ke atas), jumlah pairs
-            langsung menjadi poin (tidak dikali 1,11), tanpa batas. Bonus
-            lembur 10 poin per hari.
-          </p>
         </div>
 
         <div className="sp-perf-tools">
@@ -327,16 +425,18 @@ function FieldPerformance({ employeeMap = {}, onRefreshKey = 0 }) {
         </div>
       </div>
 
-      {/* ERROR */}
-
-      {error && <div className="sp-alert sp-alert-error">{error}</div>}
-
-      {/* TAB */}
+      {error && (
+        <div className="sp-alert sp-alert-error">
+          {error}
+        </div>
+      )}
 
       <div className="sp-perf-tabs">
         <button
           type="button"
-          className={activeTab === "monthly" ? "active" : ""}
+          className={
+            activeTab === "monthly" ? "active" : ""
+          }
           onClick={() => setActiveTab("monthly")}
         >
           Performance Bulanan
@@ -344,24 +444,28 @@ function FieldPerformance({ employeeMap = {}, onRefreshKey = 0 }) {
 
         <button
           type="button"
-          className={activeTab === "cumulative" ? "active" : ""}
+          className={
+            activeTab === "cumulative" ? "active" : ""
+          }
           onClick={() => setActiveTab("cumulative")}
         >
           Performance Kumulatif
         </button>
       </div>
 
-      {/* FILTER */}
-
       <div className="sp-perf-tools sp-perf-filter">
         {activeTab === "monthly" && (
           <select
             value={period}
-            onChange={(e) => setPeriod(e.target.value)}
+            onChange={(e) =>
+              setPeriod(e.target.value)
+            }
             disabled={periods.length === 0}
           >
             {periods.length === 0 ? (
-              <option value="">Belum ada data</option>
+              <option value="">
+                Belum ada data
+              </option>
             ) : (
               periods.map((p) => (
                 <option key={p} value={p}>
@@ -376,22 +480,20 @@ function FieldPerformance({ employeeMap = {}, onRefreshKey = 0 }) {
           type="text"
           placeholder="Cari nama / batch..."
           value={search}
-          onChange={(e) => setSearch(e.target.value)}
+          onChange={(e) =>
+            setSearch(e.target.value)
+          }
         />
       </div>
 
-      {/* LOADING */}
-
       {loading ? (
-        <p className="sp-perf-empty">Memuat data...</p>
+        <p className="sp-perf-empty">
+          Memuat data...
+        </p>
       ) : (
         <>
-          {/* PERFORMANCE BULANAN */}
-
           {activeTab === "monthly" && (
             <>
-              {/* RINGKASAN */}
-
               <div className="sp-perf-summary">
                 <div>
                   <small>Jumlah karyawan</small>
@@ -407,13 +509,16 @@ function FieldPerformance({ employeeMap = {}, onRefreshKey = 0 }) {
                   <small>Poin tertinggi</small>
                   <strong>
                     {summary.top
-                      ? `${summary.top.employee_name ?? "Nama tidak tersedia"} (${num(summary.top.total_points)})`
+                      ? `${
+                          summary.top.employee_name ??
+                          "Nama tidak tersedia"
+                        } (${num(
+                          summary.top.total_points,
+                        )})`
                       : "-"}
                   </strong>
                 </div>
               </div>
-
-              {/* TABEL BULANAN */}
 
               <div className="sp-perf-scroll">
                 <table className="sp-perf-table">
@@ -423,69 +528,68 @@ function FieldPerformance({ employeeMap = {}, onRefreshKey = 0 }) {
                       <th>Nama</th>
                       <th>Posisi</th>
                       <th title="Total poin">Poin</th>
-                      <th title="Visual (km): total panjang dibagi 50 meter, dibulatkan ke atas per segment">
-                        Visual
-                      </th>
-                      <th title="Marking (pairs): total panjang sleeve dibagi 1,2 meter, dibulatkan ke atas. Jumlah pairs langsung menjadi poin">
-                        Marking
-                      </th>
-                      <th title="Kelebihan job di atas 90 per hari yang disimpan (satuan JOB, hanya PMCoW)">
-                        Tab. masuk
-                      </th>
-                      <th title="Tabungan yang dipakai untuk menutup hari dengan job kurang dari 90 (satuan JOB)">
-                        Tab. terpakai
-                      </th>
-                      <th title="Sisa tabungan job sampai akhir periode (satuan JOB)">
+                      <th title="Sisa tabungan job sampai akhir periode">
                         Saldo
                       </th>
                       <th title="Hari kerja hadir">Hadir</th>
                       <th title="Hari lembur">Lembur</th>
                       <th>Kehadiran (%)</th>
                       <th>Poin (%)</th>
-                      <th title="Status terhadap rata-rata">Status</th>
+                      <th>Status</th>
                     </tr>
                   </thead>
 
                   <tbody>
                     {pagedVisible.length === 0 ? (
                       <tr>
-                        <td colSpan={14} className="sp-perf-empty">
+                        <td
+                          colSpan={10}
+                          className="sp-perf-empty"
+                        >
                           Tidak ada data performa untuk periode ini.
                         </td>
                       </tr>
                     ) : (
                       pagedVisible.map((r, i) => {
                         const position =
-                          employeeMap[String(r.person_batch)]?.position ??
+                          employeeMap[
+                            String(r.person_batch)
+                          ]?.position ??
                           r.employee_position ??
                           "-";
 
                         const workingDays =
-                          Number(r.working_days_as_of ?? r.weekdays) || 0;
+                          Number(
+                            r.working_days_as_of ??
+                              r.weekdays,
+                          ) || 0;
+
                         const belowStandard =
-                          (Number(r.total_points) || 0) < summary.avg;
-                        const statusTone = statusToneOf(belowStandard);
+                          (Number(r.total_points) || 0) <
+                          summary.avg;
+
+                        const statusTone =
+                          statusToneOf(belowStandard);
 
                         return (
-                          <tr key={`${r.person_batch}-${r.period}`}>
+                          <tr
+                            key={`${r.person_batch}-${r.period}`}
+                          >
                             <td>{pageStart + i + 1}</td>
 
-                            <td>{r.employee_name ?? "Nama tidak tersedia"}</td>
+                            <td>
+                              {r.employee_name ??
+                                "Nama tidak tersedia"}
+                            </td>
 
                             <td>{position}</td>
 
                             <td>{num(r.total_points)}</td>
 
-                            <td>{num(r.visual_km)}</td>
-
-                            <td>{num(r.marking_pairs)}</td>
-
-                            <td>{num(r.savings_earned)}</td>
-
-                            <td>{num(r.savings_used)}</td>
-
                             <td>
-                              <strong>{num(r.savings_balance)}</strong>
+                              <strong>
+                                {num(r.savings_balance)}
+                              </strong>
                             </td>
 
                             <td>
@@ -494,15 +598,20 @@ function FieldPerformance({ employeeMap = {}, onRefreshKey = 0 }) {
 
                             <td>{r.overtime_days}</td>
 
-                            <td>{num(r.attendance_pct)}%</td>
+                            <td>
+                              {num(r.attendance_pct)}%
+                            </td>
 
-                            <td>{num(r.points_pct)}%</td>
+                            <td>
+                              {num(r.points_pct)}%
+                            </td>
 
                             <td>
                               <span
                                 className="sp-perf-badge"
                                 style={{
-                                  background: statusTone.background,
+                                  background:
+                                    statusTone.background,
                                   color: statusTone.color,
                                 }}
                               >
@@ -524,65 +633,44 @@ function FieldPerformance({ employeeMap = {}, onRefreshKey = 0 }) {
                 count={visible.length}
                 onChange={setPage}
               />
-
-              <div className="sp-perf-note">
-                <strong>Keterangan:</strong> Hari kerja hadir dihitung
-                berdasarkan hari kerja yang telah berjalan. Sabtu, Minggu, dan
-                tanggal merah tidak masuk perhitungan absensi. Target poin tetap
-                berdasarkan total hari kerja satu bulan.
-                <br />
-                <strong>Tabungan Masuk</strong> = job di atas 90 pada hari
-                tersebut (kelebihannya disimpan, satuan JOB).{" "}
-                <strong>Tabungan Terpakai</strong> = job tambahan dari tabungan
-                saat job harian kurang dari 90 (tanpa syarat minimal job).{" "}
-                <strong>Saldo Tabungan</strong> = sisa tabungan sampai akhir
-                periode. Tabungan dimiliki masing-masing orang (PMCoW maupun crew) dan hanya berlaku untuk UTM dan On Plot. Crew menerima job yang sama dengan PMCoW yang mengajaknya pada hari itu. <strong>Visual (km)</strong> = panjang ÷ 50 meter,
-                dibulatkan ke atas per segment. <strong>Marking (pairs)</strong>{" "}
-                = total panjang pipa marking sleeve per hari ÷ 1,2 m,
-                dibulatkan ke atas; jumlah pairs langsung menjadi poin (tidak
-                dikali 1,11), tanpa batas.
-                <br />
-                <strong>Status</strong> dibandingkan dengan rata-rata total
-                poin seluruh karyawan pada bulan terpilih. Nilai yang sama
-                dengan rata-rata termasuk memenuhi standar.
-              </div>
             </>
           )}
 
-          {/* PERFORMANCE KUMULATIF */}
-
           {activeTab === "cumulative" && (
             <>
-              {/* RINGKASAN KUMULATIF */}
-
               <div className="sp-perf-summary">
                 <div>
                   <small>Jumlah karyawan</small>
-                  <strong>{cumulativeSummary.count}</strong>
+                  <strong>
+                    {cumulativeSummary.count}
+                  </strong>
                 </div>
 
                 <div>
-                  <small>Total seluruh nilai performa</small>
-                  <strong>{num(cumulativeSummary.total)}</strong>
+                  <small>
+                    Total seluruh nilai performa
+                  </small>
+                  <strong>
+                    {num(cumulativeSummary.total)}
+                  </strong>
                 </div>
 
                 <div>
-                  <small>Karyawan terbaik keseluruhan</small>
+                  <small>
+                    Karyawan terbaik keseluruhan
+                  </small>
                   <strong>
                     {cumulativeSummary.top
-                      ? `${cumulativeSummary.top.employee_name ?? "Nama tidak tersedia"} (${num(cumulativeSummary.top.total_performance)})`
+                      ? `${
+                          cumulativeSummary.top.employee_name ??
+                          "Nama tidak tersedia"
+                        } (${num(
+                          cumulativeSummary.top.total_performance,
+                        )})`
                       : "-"}
                   </strong>
                 </div>
               </div>
-
-              <div className="sp-perf-note">
-                Ranking berdasarkan penjumlahan nilai performance bulanan
-                seluruh periode yang tersedia. Saldo Tabungan adalah sisa
-                tabungan job (satuan JOB) pada periode terbaru.
-              </div>
-
-              {/* TABEL KUMULATIF */}
 
               <div className="sp-perf-scroll">
                 <table className="sp-perf-table">
@@ -595,9 +683,7 @@ function FieldPerformance({ employeeMap = {}, onRefreshKey = 0 }) {
                       <th>Total Poin</th>
                       <th>Total Visual (km)</th>
                       <th>Total Marking (pairs)</th>
-                      <th title="Sisa tabungan job pada periode terbaru (satuan JOB)">
-                        Saldo Tabungan
-                      </th>
+                      <th>Saldo Tabungan</th>
                       <th>Total Hari Lembur</th>
                       <th>Total Performance</th>
                     </tr>
@@ -606,14 +692,19 @@ function FieldPerformance({ employeeMap = {}, onRefreshKey = 0 }) {
                   <tbody>
                     {pagedCumulative.length === 0 ? (
                       <tr>
-                        <td colSpan={10} className="sp-perf-empty">
+                        <td
+                          colSpan={10}
+                          className="sp-perf-empty"
+                        >
                           Belum ada data performance kumulatif.
                         </td>
                       </tr>
                     ) : (
                       pagedCumulative.map((r) => {
                         const position =
-                          employeeMap[String(r.person_batch)]?.position ??
+                          employeeMap[
+                            String(r.person_batch)
+                          ]?.position ??
                           r.employee_position ??
                           "-";
 
@@ -631,7 +722,10 @@ function FieldPerformance({ employeeMap = {}, onRefreshKey = 0 }) {
                               </strong>
                             </td>
 
-                            <td>{r.employee_name ?? "Nama tidak tersedia"}</td>
+                            <td>
+                              {r.employee_name ??
+                                "Nama tidak tersedia"}
+                            </td>
 
                             <td>{position}</td>
 
@@ -639,16 +733,24 @@ function FieldPerformance({ employeeMap = {}, onRefreshKey = 0 }) {
 
                             <td>{num(r.total_points)}</td>
 
-                            <td>{num(r.total_visual_km)}</td>
+                            <td>
+                              {num(r.total_visual_km)}
+                            </td>
 
-                            <td>{num(r.total_marking_pairs)}</td>
+                            <td>
+                              {num(r.total_marking_pairs)}
+                            </td>
 
-                            <td>{num(r.savings_balance)}</td>
+                            <td>
+                              {num(r.savings_balance)}
+                            </td>
 
                             <td>{r.total_overtime_days}</td>
 
                             <td>
-                              <strong>{num(r.total_performance)}</strong>
+                              <strong>
+                                {num(r.total_performance)}
+                              </strong>
                             </td>
                           </tr>
                         );
@@ -664,8 +766,6 @@ function FieldPerformance({ employeeMap = {}, onRefreshKey = 0 }) {
                 onChange={setPage}
               />
 
-              {/* DETAIL PERFORMANCE BULANAN */}
-
               {pagedCumulative.length > 0 && (
                 <div className="sp-perf-month-details">
                   <h4>Rincian Performance per Bulan</h4>
@@ -673,7 +773,8 @@ function FieldPerformance({ employeeMap = {}, onRefreshKey = 0 }) {
                   {pagedCumulative.map((r) => (
                     <details key={r.person_batch}>
                       <summary>
-                        {r.employee_name ?? "Nama tidak tersedia"}
+                        {r.employee_name ??
+                          "Nama tidak tersedia"}
                         {" — "}
                         Total: {num(r.total_performance)}
                       </summary>
@@ -702,27 +803,46 @@ function FieldPerformance({ employeeMap = {}, onRefreshKey = 0 }) {
                                 <td>{fmtPeriod(m.period)}</td>
 
                                 <td>
-                                  {m.weekdays_present} / {m.working_days_as_of}
+                                  {m.weekdays_present} /{" "}
+                                  {m.working_days_as_of}
                                 </td>
 
-                                <td>{num(m.attendance_pct)}%</td>
-
-                                <td>{num(m.points_pct)}%</td>
-
-                                <td>{num(m.total_points)}</td>
-
-                                <td>{num(m.visual_km)}</td>
-
-                                <td>{num(m.marking_pairs)}</td>
-
-                                <td>{num(m.savings_earned)}</td>
-
-                                <td>{num(m.savings_used)}</td>
-
-                                <td>{num(m.savings_balance)}</td>
+                                <td>
+                                  {num(m.attendance_pct)}%
+                                </td>
 
                                 <td>
-                                  <strong>{num(m.performance_score)}</strong>
+                                  {num(m.points_pct)}%
+                                </td>
+
+                                <td>
+                                  {num(m.total_points)}
+                                </td>
+
+                                <td>
+                                  {num(m.visual_km)}
+                                </td>
+
+                                <td>
+                                  {num(m.marking_pairs)}
+                                </td>
+
+                                <td>
+                                  {num(m.savings_earned)}
+                                </td>
+
+                                <td>
+                                  {num(m.savings_used)}
+                                </td>
+
+                                <td>
+                                  {num(m.savings_balance)}
+                                </td>
+
+                                <td>
+                                  <strong>
+                                    {num(m.performance_score)}
+                                  </strong>
                                 </td>
                               </tr>
                             ))}
@@ -737,8 +857,6 @@ function FieldPerformance({ employeeMap = {}, onRefreshKey = 0 }) {
           )}
         </>
       )}
-
-      {/* STYLE */}
 
       <style>{`
         .sp-perf-head {
