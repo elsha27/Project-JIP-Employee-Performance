@@ -1,4 +1,3 @@
-
 import { supabase } from "../lib/supabase";
 
 /* =====================================================================
@@ -977,5 +976,358 @@ export async function fetchPmcowSavings(
   return {
     balanceBefore: balance,
     jobsOnDate: perDay.get(reportDate) ?? 0,
+  };
+}
+
+/* =====================================================================
+   RINCIAN HARIAN SATU ORANG (untuk kartu performa Teknisi)
+
+   Menghitung ulang di sisi aplikasi dengan aturan yang sama seperti
+   computeFieldPerformance, hanya untuk satu orang dan satu bulan:
+   - poin harian  = job efektif x POINT_PER_JOB + visual + marking + bonus lembur
+   - tabungan job dihitung berurutan dari hari pertama orang tersebut
+   - pengurangan  = FIELD_OBSTACLE_PENALTY per (SPK + segment) yang ditandai
+                    admin "kendala lapangan", dicatat pada tanggal kerja
+                    terakhir orang itu di SPK + segment tersebut
+
+   Asumsi nama tabel/kolom (sesuaikan jika berbeda):
+   - field_daily_reports: report_date, batch_pmcow, crew_batches, work_type,
+     job, total_length, spk_no, work_order
+   - daily_report_office: no_batch (admin), spk_number, work_order,
+     field_obstacle, report_date
+   - employees: no_batch, admin_batch
+   - holidays: holiday_date
+   ===================================================================== */
+
+const PAGE_LIMIT = 1000;
+
+async function fetchAllRows(buildQuery) {
+  const all = [];
+
+  for (let from = 0; ; from += PAGE_LIMIT) {
+    const { data, error } = await buildQuery().range(
+      from,
+      from + PAGE_LIMIT - 1,
+    );
+
+    if (error) throw error;
+
+    all.push(...(data ?? []));
+
+    if (!data || data.length < PAGE_LIMIT) break;
+  }
+
+  return all;
+}
+
+export async function fetchFieldDailyDetail(
+  personBatch,
+  period,
+  today = formatISODate(new Date()),
+) {
+  const batch = String(personBatch ?? "").trim();
+  const month = String(period ?? "").slice(0, 7);
+
+  const empty = {
+    days: [],
+    penalties: [],
+    totals: { points: 0, penalty_points: 0, net_points: 0 },
+    obstacleError: "",
+  };
+
+  if (!batch || !month) return empty;
+
+  /* ---------- 1. Laporan yang melibatkan orang ini (seluruh waktu,
+                    karena saldo tabungan berjalan lintas bulan) ---------- */
+
+  const mine = await fetchAllRows(() =>
+    supabase
+      .from("field_daily_reports")
+      .select(
+        "report_date, batch_pmcow, crew_batches, spk_no, work_order",
+      )
+      .or(
+        `batch_pmcow.eq.${batch},crew_batches.cs.{${batch}}`,
+      )
+      .order("report_date", { ascending: true }),
+  );
+
+  const joined = new Set();
+  const pmcows = new Set();
+
+  mine.forEach((row) => {
+    const date = getDateOnly(row.report_date);
+    const pmcow = String(row.batch_pmcow ?? "").trim();
+
+    if (!date || !pmcow || date > today) return;
+
+    joined.add(makeKey(date, pmcow));
+    pmcows.add(pmcow);
+  });
+
+  if (pmcows.size === 0) return empty;
+
+  /* ---------- 2. Seluruh laporan milik PMCoW terkait ---------- */
+
+  const pmcowList = Array.from(pmcows);
+
+  const reports = await fetchAllRows(() =>
+    supabase
+      .from("field_daily_reports")
+      .select(
+        "report_date, batch_pmcow, work_type, job, total_length, work_order",
+      )
+      .in("batch_pmcow", pmcowList)
+      .order("report_date", { ascending: true }),
+  );
+
+  /* ---------- 3. Total per PMCoW per hari ---------- */
+
+  const pmcowDay = new Map();
+
+  reports.forEach((row) => {
+    const date = getDateOnly(row.report_date);
+    const pmcow = String(row.batch_pmcow ?? "").trim();
+
+    if (!date || !pmcow || date > today) return;
+    if (!joined.has(makeKey(date, pmcow))) return;
+
+    const key = makeKey(date, pmcow);
+
+    if (!pmcowDay.has(key)) {
+      pmcowDay.set(key, {
+        date,
+        jobs: 0,
+        visual_km: 0,
+        marking_length: 0,
+        length: 0,
+        segments: new Set(),
+      });
+    }
+
+    const item = pmcowDay.get(key);
+    const category = getWorkCategory(row.work_type);
+    const length = parseJob(row.total_length);
+
+    item.length += length;
+
+    const workOrder = String(row.work_order ?? "").trim();
+
+    if (workOrder) item.segments.add(workOrder);
+
+    if (category === "visual") {
+      item.visual_km += meterToVisualKm(length);
+    } else if (category === "marking") {
+      item.marking_length += length;
+    } else if (category === "job") {
+      item.jobs += parseJob(row.job);
+    }
+  });
+
+  /* ---------- 4. Hari libur ---------- */
+
+  let holidaySet = new Set();
+
+  try {
+    const { data } = await supabase
+      .from("holidays")
+      .select("holiday_date");
+
+    holidaySet = buildHolidaySet(data ?? []);
+  } catch {
+    holidaySet = new Set();
+  }
+
+  /* ---------- 5. Gabungkan per hari untuk orang ini ---------- */
+
+  const personDay = new Map();
+
+  pmcowDay.forEach((item, key) => {
+    const date = item.date;
+
+    if (!personDay.has(date)) {
+      personDay.set(date, {
+        date,
+        overtime: isNonWorkingDay(date, holidaySet),
+        jobs: 0,
+        visual_km: 0,
+        marking_length: 0,
+        length: 0,
+        segments: new Set(),
+      });
+    }
+
+    const day = personDay.get(date);
+
+    day.jobs += item.jobs;
+    day.visual_km += item.visual_km;
+    day.marking_length += item.marking_length;
+    day.length += item.length;
+    item.segments.forEach((s) => day.segments.add(s));
+  });
+
+  // Tabungan job berjalan dari hari pertama, lalu poin harian
+  let balance = 0;
+
+  const allDays = Array.from(personDay.values())
+    .sort((a, b) => a.date.localeCompare(b.date))
+    .map((day) => {
+      const { effectiveJobs, earned, used } = applyJobSavings(
+        day.jobs,
+        balance,
+      );
+
+      balance = round2(balance + earned - used);
+
+      const markingPairs = meterToMarkingPairs(
+        day.marking_length,
+      );
+
+      const points =
+        effectiveJobs * POINT_PER_JOB +
+        day.visual_km * VISUAL_POINT_PER_KM +
+        markingPairs +
+        (day.overtime ? OVERTIME_BONUS_POINTS : 0);
+
+      return {
+        date: day.date,
+        overtime: day.overtime,
+        segments: day.segments.size,
+        length: round2(day.length),
+        jobs: day.jobs,
+        visual_km: day.visual_km,
+        marking_pairs: markingPairs,
+        savings_earned: earned,
+        savings_used: used,
+        points: round2(points),
+        penalty: 0,
+        net_points: round2(points),
+      };
+    });
+
+  const days = allDays.filter((d) => d.date.startsWith(month));
+
+  /* ---------- 6. Pengurangan poin (kendala lapangan) ---------- */
+
+  const penalties = [];
+  let obstacleError = "";
+
+  try {
+    const spkSet = new Set(
+      mine
+        .map((row) => String(row.spk_no ?? "").trim())
+        .filter(Boolean),
+    );
+
+    if (spkSet.size > 0) {
+      const obstacles = await fetchAllRows(() =>
+        supabase
+          .from("daily_report_office")
+          .select("no_batch, spk_number, work_order, field_obstacle")
+          .eq("field_obstacle", true)
+          .in("spk_number", Array.from(spkSet)),
+      );
+
+      const { data: employeeRows, error: employeeError } =
+        await supabase
+          .from("employees")
+          .select("no_batch, admin_batch")
+          .in("no_batch", pmcowList);
+
+      if (employeeError) throw employeeError;
+
+      const adminOfPmcow = new Map(
+        (employeeRows ?? []).map((e) => [
+          String(e.no_batch ?? "").trim(),
+          String(e.admin_batch ?? "").trim(),
+        ]),
+      );
+
+      const processed = new Set();
+
+      obstacles.forEach((obstacle) => {
+        const admin = String(obstacle.no_batch ?? "").trim();
+        const spk = String(obstacle.spk_number ?? "").trim();
+        const workOrder = String(obstacle.work_order ?? "").trim();
+
+        if (!admin || !spk || !workOrder) return;
+
+        const key = `${spk}|${workOrder}`;
+
+        if (processed.has(key)) return;
+
+        // tanggal kerja terakhir orang ini di SPK + segment tersebut,
+        // hanya pada laporan PMCoW yang ditugaskan ke admin pelapor
+        let lastDate = "";
+
+        mine.forEach((row) => {
+          const pmcow = String(row.batch_pmcow ?? "").trim();
+          const date = getDateOnly(row.report_date);
+
+          if (
+            adminOfPmcow.get(pmcow) === admin &&
+            String(row.spk_no ?? "").trim() === spk &&
+            String(row.work_order ?? "").trim() === workOrder &&
+            date &&
+            date <= today &&
+            date > lastDate
+          ) {
+            lastDate = date;
+          }
+        });
+
+        if (!lastDate) return;
+
+        processed.add(key);
+
+        if (!lastDate.startsWith(month)) return;
+
+        penalties.push({
+          date: lastDate,
+          spk_number: spk,
+          work_order: workOrder,
+          admin_batch: admin,
+          points: FIELD_OBSTACLE_PENALTY,
+        });
+      });
+    }
+  } catch (err) {
+    obstacleError = err?.message || String(err);
+  }
+
+  penalties.sort(
+    (a, b) =>
+      a.date.localeCompare(b.date) ||
+      a.spk_number.localeCompare(b.spk_number) ||
+      a.work_order.localeCompare(b.work_order),
+  );
+
+  penalties.forEach((p) => {
+    const day = days.find((d) => d.date === p.date);
+
+    if (!day) return;
+
+    day.penalty += p.points;
+    day.net_points = round2(day.points - day.penalty);
+  });
+
+  const totalPoints = round2(
+    days.reduce((sum, d) => sum + d.points, 0),
+  );
+
+  const totalPenalty = round2(
+    penalties.reduce((sum, p) => sum + p.points, 0),
+  );
+
+  return {
+    days,
+    penalties,
+    totals: {
+      points: totalPoints,
+      penalty_points: totalPenalty,
+      // sama seperti perhitungan bulanan: tidak boleh di bawah nol
+      net_points: round2(Math.max(0, totalPoints - totalPenalty)),
+    },
+    obstacleError,
   };
 }

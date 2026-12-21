@@ -1,11 +1,33 @@
-
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { calculateFieldPerformance } from "../../lib/PerformanceField";
-import { statusToneOf } from "../../lib/officePerformanceShared";
+import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import * as XLSX from "xlsx";
+import {
+  calculateFieldPerformance,
+  fetchFieldDailyDetail,
+} from "../../lib/PerformanceField";
+import {
+  dayNameOf,
+  formatDate,
+  statusToneOf,
+} from "../../lib/officePerformanceShared";
 
 /* ---------------- FORMAT ---------------- */
 
 const PAGE_SIZE = 10;
+const EMPTY_MAP = {};
+
+// Nilai di database tetap (mis. "PMCoW"), hanya label tampilan yang diganti.
+// Tambahkan baris lain di sini kalau ada role yang ingin diganti namanya.
+const POSITION_LABELS = {
+  pmcow: "Teknisi",
+};
+
+const displayPosition = (position) => {
+  const raw = String(position ?? "").trim();
+
+  if (!raw || raw === "-") return "-";
+
+  return POSITION_LABELS[raw.toLowerCase()] ?? raw;
+};
 
 const fmtPeriod = (period) => {
   if (!period) return "-";
@@ -86,10 +108,227 @@ function Pager({ page, count, onChange }) {
   );
 }
 
+/* ---------------- DETAIL SATU ORANG (BULANAN) ---------------- */
+
+function MonthDetail({ r, workingDays }) {
+  const [detail, setDetail] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+
+    setLoading(true);
+    setError("");
+
+    fetchFieldDailyDetail(r.person_batch, r.period)
+      .then((data) => {
+        if (active) setDetail(data);
+      })
+      .catch((err) => {
+        if (!active) return;
+
+        setDetail(null);
+        setError(
+          err?.message || "Gagal memuat rincian harian.",
+        );
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [r.person_batch, r.period]);
+
+  const days = detail?.days ?? [];
+  const penalties = detail?.penalties ?? [];
+  const totalPenalty =
+    detail?.totals?.penalty_points ??
+    (Number(r.obstacle_deduction) || 0);
+
+  // Peringatan bila hasil rincian harian tidak sama dengan angka di tabel
+  const mismatch =
+    detail &&
+    Math.abs(
+      (detail.totals?.net_points ?? 0) -
+        (Number(r.total_points) || 0),
+    ) > 0.05;
+
+  return (
+    <div style={{ display: "grid", gap: 16 }}>
+      {error && (
+        <div className="sp-alert sp-alert-error">{error}</div>
+      )}
+
+      {mismatch && (
+        <div className="sp-perf-note">
+          Total dari rincian harian (
+          {num(detail.totals.net_points)}) berbeda dari poin di
+          tabel ({num(r.total_points)}). Cek rumus di SQL view{" "}
+          <code>get_field_performance</code>.
+        </div>
+      )}
+
+      {/* ---------- RINCIAN HARIAN ---------- */}
+
+      <div>
+        <div
+          style={{
+            fontWeight: 600,
+            fontSize: 13,
+            marginBottom: 6,
+          }}
+        >
+          Rincian poin harian ({days.length} hari input daily)
+        </div>
+
+        {loading ? (
+          <p className="sp-perf-empty" style={{ padding: 12 }}>
+            Memuat rincian harian...
+          </p>
+        ) : days.length === 0 ? (
+          <p className="sp-perf-empty" style={{ padding: 12 }}>
+            Belum ada daily yang diinput pada periode ini.
+          </p>
+        ) : (
+          <div className="sp-perf-scroll">
+            <table className="sp-perf-table">
+              <thead>
+                <tr>
+                  <th>Tanggal daily</th>
+                  <th>Hari</th>
+                  <th>Jenis</th>
+                  <th>Segment</th>
+                  <th>Pekerjaan</th>
+                  <th>Poin harian</th>
+                </tr>
+              </thead>
+
+              <tbody>
+                {days.map((d) => (
+                  <tr key={d.date}>
+                    <td>{formatDate(d.date)}</td>
+
+                    <td>{dayNameOf(d.date)}</td>
+
+                    <td>
+                      {d.overtime ? (
+                        <span className="sp-perf-badge sp-perf-badge-ot">
+                          Lembur
+                        </span>
+                      ) : (
+                        <span className="sp-perf-badge">
+                          Hari kerja
+                        </span>
+                      )}
+                    </td>
+
+                    <td>{d.segments}</td>
+
+                    <td>
+                      {num(d.length)}
+                      <div className="sp-muted">
+                        {num(d.jobs, 0)} job
+                        {d.visual_km > 0
+                          ? ` · ${num(d.visual_km, 0)} km visual`
+                          : ""}
+                        {d.marking_pairs > 0
+                          ? ` · ${num(d.marking_pairs, 0)} pairs marking`
+                          : ""}
+                      </div>
+                    </td>
+
+                    <td>
+                      <strong>{num(d.net_points)}</strong>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {/* ---------- RINCIAN PENGURANGAN ---------- */}
+
+      {!loading && (
+        <div>
+          <div
+            style={{
+              fontWeight: 600,
+              fontSize: 13,
+              marginBottom: 6,
+            }}
+          >
+            Pengurangan poin {fmtPeriod(r.period)}
+            {totalPenalty > 0
+              ? ` — total −${num(totalPenalty, 0)}`
+              : ""}
+          </div>
+
+          {detail?.obstacleError && (
+            <div className="sp-perf-note">
+              Data kendala lapangan belum bisa dimuat:{" "}
+              {detail.obstacleError}
+            </div>
+          )}
+
+          {penalties.length === 0 ? (
+            <p className="sp-perf-empty" style={{ padding: 12 }}>
+              Tidak ada pengurangan poin pada bulan ini.
+            </p>
+          ) : (
+            <div className="sp-perf-scroll">
+              <table className="sp-perf-table">
+                <thead>
+                  <tr>
+                    <th>Tanggal kerja</th>
+                    <th>SPK</th>
+                    <th>Segment</th>
+                    <th>Dilaporkan admin</th>
+                    <th>Catatan revisi admin</th>
+                    <th>Pengurangan</th>
+                  </tr>
+                </thead>
+
+                <tbody>
+                  {penalties.map((p) => (
+                    <tr
+                      key={`${p.spk_number}|${p.work_order}`}
+                    >
+                      <td>{formatDate(p.date)}</td>
+                      <td>{p.spk_number}</td>
+                      <td>{p.work_order}</td>
+                      <td>{p.admin_batch}</td>
+                      <td
+                        style={{
+                          whiteSpace: "normal",
+                          minWidth: 220,
+                        }}
+                      >
+                        {p.note || "-"}
+                      </td>
+                      <td>
+                        <strong>−{num(p.points, 0)}</strong>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /* ---------------- KOMPONEN ---------------- */
 
 function FieldPerformance({
-  employeeMap = {},
+  employeeMap = EMPTY_MAP,
   onRefreshKey = 0,
 }) {
   const [rows, setRows] = useState([]);
@@ -97,8 +336,12 @@ function FieldPerformance({
   const [error, setError] = useState("");
   const [period, setPeriod] = useState("");
   const [search, setSearch] = useState("");
+  const [role, setRole] = useState("");
   const [activeTab, setActiveTab] = useState("monthly");
+  const [openBatch, setOpenBatch] = useState(null);
+  const [openCumulative, setOpenCumulative] = useState(null);
   const [page, setPage] = useState(1);
+  const [exporting, setExporting] = useState(false);
 
   /* ---------------- LOAD DATA ---------------- */
 
@@ -150,6 +393,41 @@ function FieldPerformance({
     }
   }, [periods, period]);
 
+  /* ---------------- ROLE ---------------- */
+
+  const getPosition = useCallback(
+    (r) =>
+      employeeMap[String(r.person_batch)]?.position ??
+      r.employee_position ??
+      "",
+    [employeeMap],
+  );
+
+  const roles = useMemo(
+    () =>
+      [
+        ...new Set(
+          rows
+            .map((r) => displayPosition(getPosition(r)))
+            .filter((p) => p && p !== "-"),
+        ),
+      ].sort((a, b) => a.localeCompare(b)),
+    [rows, getPosition],
+  );
+
+  // Jika role terpilih sudah tidak ada di data, kembalikan ke "Semua Role"
+  useEffect(() => {
+    if (role && !roles.includes(role)) {
+      setRole("");
+    }
+  }, [roles, role]);
+
+  const matchesRole = useCallback(
+    (r) =>
+      !role || displayPosition(getPosition(r)) === role,
+    [role, getPosition],
+  );
+
   /* ---------------- FILTER PENCARIAN ---------------- */
 
   const matchesSearch = useCallback(
@@ -176,13 +454,14 @@ function FieldPerformance({
   const visible = useMemo(() => {
     return rows
       .filter((r) => r.period === period)
+      .filter(matchesRole)
       .filter(matchesSearch)
       .sort(
         (a, b) =>
           Number(b.total_points) -
           Number(a.total_points),
       );
-  }, [rows, period, matchesSearch]);
+  }, [rows, period, matchesRole, matchesSearch]);
 
   /* ---------------- PERFORMANCE KUMULATIF ---------------- */
 
@@ -261,6 +540,8 @@ function FieldPerformance({
           Number(r.points_pct) || 0,
         total_points:
           Number(r.total_points) || 0,
+        penalty_points:
+          Number(r.obstacle_deduction) || 0,
         visual_km:
           Number(r.visual_km) || 0,
         marking_pairs:
@@ -281,6 +562,7 @@ function FieldPerformance({
     });
 
     return Array.from(grouped.values())
+      .filter(matchesRole)
       .filter(matchesSearch)
       .map((item) => ({
         ...item,
@@ -327,14 +609,16 @@ function FieldPerformance({
         ...item,
         rank: index + 1,
       }));
-  }, [rows, matchesSearch]);
+  }, [rows, matchesRole, matchesSearch]);
 
   /* ---------------- RINGKASAN BULANAN ---------------- */
 
+  // Rata-rata & poin tertinggi mengikuti role yang dipilih,
+  // jadi status "Di bawah standar" dibandingkan dengan sesama role.
   const summary = useMemo(() => {
-    const all = rows.filter(
-      (r) => r.period === period,
-    );
+    const all = rows
+      .filter((r) => r.period === period)
+      .filter(matchesRole);
 
     if (all.length === 0) {
       return {
@@ -362,7 +646,7 @@ function FieldPerformance({
       avg,
       top,
     };
-  }, [rows, period]);
+  }, [rows, period, matchesRole]);
 
   /* ---------------- RINGKASAN KUMULATIF ---------------- */
 
@@ -386,11 +670,65 @@ function FieldPerformance({
     };
   }, [cumulativeRows]);
 
+  const handleDownload = async (allMonths) => {
+    const selectedRows = rows
+      .filter((r) => allMonths || r.period === period)
+      .filter(matchesRole)
+      .filter(matchesSearch);
+    if (selectedRows.length === 0) return;
+
+    setExporting(true);
+    try {
+      const exportData = selectedRows.map((r) => ({
+        Periode: r.period,
+        "Nama karyawan":
+          r.employee_name ??
+          employeeMap[String(r.person_batch)]?.name ??
+          "Nama tidak tersedia",
+        "No. batch": r.person_batch,
+        Posisi: displayPosition(getPosition(r)),
+        "Total poin": r.total_points,
+        Performance: r.performance_score,
+        "Saldo tabungan": r.savings_balance,
+        "Hari hadir": r.weekdays_present,
+        "Hari kerja": r.working_days_as_of ?? r.weekdays,
+        "Hari lembur": r.overtime_days,
+        "Kehadiran (%)": r.attendance_pct,
+        "Poin (%)": r.points_pct,
+        "Pengurangan poin": r.obstacle_deduction,
+        "Visual (km)": r.visual_km,
+        "Marking (pairs)": r.marking_pairs,
+        "Tabungan masuk": r.savings_earned,
+        "Tabungan terpakai": r.savings_used,
+      }));
+      const workbook = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(
+        workbook,
+        XLSX.utils.json_to_sheet(exportData),
+        "Performance Lapangan",
+      );
+      XLSX.writeFile(
+        workbook,
+        `performance_lapangan_${allMonths ? "semua_bulan" : period}.xlsx`,
+      );
+    } catch (exportError) {
+      setError(
+        `Gagal mengunduh performance: ${
+          exportError?.message || "Terjadi kesalahan saat membuat Excel."
+        }`,
+      );
+    } finally {
+      setExporting(false);
+    }
+  };
+
   /* ---------------- PAGINATION ---------------- */
 
   useEffect(() => {
     setPage(1);
-  }, [period, search, activeTab, rows]);
+    setOpenBatch(null);
+    setOpenCumulative(null);
+  }, [period, search, role, activeTab, rows]);
 
   const pageStart = (page - 1) * PAGE_SIZE;
 
@@ -410,7 +748,7 @@ function FieldPerformance({
     <div className="sp-card sp-perf">
       <div className="sp-perf-head">
         <div>
-          <h3>Performa PMCoW &amp; Crew</h3>
+          <h3>Performa Teknisi &amp; Crew</h3>
         </div>
 
         <div className="sp-perf-tools">
@@ -461,6 +799,7 @@ function FieldPerformance({
               setPeriod(e.target.value)
             }
             disabled={periods.length === 0}
+            aria-label="Periode"
           >
             {periods.length === 0 ? (
               <option value="">
@@ -476,6 +815,20 @@ function FieldPerformance({
           </select>
         )}
 
+        <select
+          value={role}
+          onChange={(e) => setRole(e.target.value)}
+          aria-label="Role"
+        >
+          <option value="">Semua Role</option>
+
+          {roles.map((r) => (
+            <option key={r} value={r}>
+              {r}
+            </option>
+          ))}
+        </select>
+
         <input
           type="text"
           placeholder="Cari nama / batch..."
@@ -484,6 +837,44 @@ function FieldPerformance({
             setSearch(e.target.value)
           }
         />
+        {activeTab === "monthly" && (
+          <button
+            type="button"
+            className="df-btn-outline"
+            aria-label={
+              exporting
+                ? "Menyiapkan unduhan performance bulan terpilih"
+                : `Unduh performance ${fmtPeriod(period)}`
+            }
+            title={`Unduh performance ${fmtPeriod(period)}`}
+            onClick={() => handleDownload(false)}
+            disabled={loading || exporting || !period}
+          >
+            <i
+              className={`bi ${exporting ? "bi-hourglass-split" : "bi-download"}`}
+              aria-hidden="true"
+            ></i>
+          </button>
+        )}
+        {activeTab === "cumulative" && (
+          <button
+            type="button"
+            className="df-btn-outline"
+            aria-label={
+              exporting
+                ? "Menyiapkan unduhan performance semua bulan"
+                : "Unduh performance semua bulan"
+            }
+            title="Unduh performance semua bulan"
+            onClick={() => handleDownload(true)}
+            disabled={loading || exporting || rows.length === 0}
+          >
+            <i
+              className={`bi ${exporting ? "bi-hourglass-split" : "bi-download"}`}
+              aria-hidden="true"
+            ></i>
+          </button>
+        )}
       </div>
 
       {loading ? (
@@ -492,6 +883,8 @@ function FieldPerformance({
         </p>
       ) : (
         <>
+          {/* ================= PERFORMANCE BULANAN ================= */}
+
           {activeTab === "monthly" && (
             <>
               <div className="sp-perf-summary">
@@ -524,6 +917,7 @@ function FieldPerformance({
                 <table className="sp-perf-table">
                   <thead>
                     <tr>
+                      <th />
                       <th>#</th>
                       <th>Nama</th>
                       <th>Posisi</th>
@@ -535,6 +929,9 @@ function FieldPerformance({
                       <th title="Hari lembur">Lembur</th>
                       <th>Kehadiran (%)</th>
                       <th>Poin (%)</th>
+                      <th title="Pengurangan poin karena kendala lapangan">
+                        Pengurangan
+                      </th>
                       <th>Status</th>
                     </tr>
                   </thead>
@@ -543,7 +940,7 @@ function FieldPerformance({
                     {pagedVisible.length === 0 ? (
                       <tr>
                         <td
-                          colSpan={10}
+                          colSpan={12}
                           className="sp-perf-empty"
                         >
                           Tidak ada data performa untuk periode ini.
@@ -552,11 +949,7 @@ function FieldPerformance({
                     ) : (
                       pagedVisible.map((r, i) => {
                         const position =
-                          employeeMap[
-                            String(r.person_batch)
-                          ]?.position ??
-                          r.employee_position ??
-                          "-";
+                          displayPosition(getPosition(r));
 
                         const workingDays =
                           Number(
@@ -571,56 +964,108 @@ function FieldPerformance({
                         const statusTone =
                           statusToneOf(belowStandard);
 
+                        const isOpen =
+                          openBatch === r.person_batch;
+
+                        const rowKey = `${r.person_batch}-${r.period}`;
+
                         return (
-                          <tr
-                            key={`${r.person_batch}-${r.period}`}
-                          >
-                            <td>{pageStart + i + 1}</td>
+                          <Fragment key={rowKey}>
+                            <tr>
+                              <td>
+                                <button
+                                  type="button"
+                                  className="sp-perf-expand"
+                                  aria-label={
+                                    isOpen
+                                      ? "Tutup rincian"
+                                      : "Buka rincian"
+                                  }
+                                  onClick={() =>
+                                    setOpenBatch(
+                                      isOpen
+                                        ? null
+                                        : r.person_batch,
+                                    )
+                                  }
+                                >
+                                  {isOpen ? "▾" : "▸"}
+                                </button>
+                              </td>
 
-                            <td>
-                              {r.employee_name ??
-                                "Nama tidak tersedia"}
-                            </td>
+                              <td>{pageStart + i + 1}</td>
 
-                            <td>{position}</td>
+                              <td>
+                                <strong>
+                                  {r.employee_name ??
+                                    "Nama tidak tersedia"}
+                                </strong>
+                                <div className="sp-muted">
+                                  {r.person_batch}
+                                </div>
+                              </td>
 
-                            <td>{num(r.total_points)}</td>
+                              <td>{position}</td>
 
-                            <td>
-                              <strong>
-                                {num(r.savings_balance)}
-                              </strong>
-                            </td>
+                              <td>{num(r.total_points)}</td>
 
-                            <td>
-                              {r.weekdays_present} / {workingDays}
-                            </td>
+                              <td>
+                                <strong>
+                                  {num(r.savings_balance)}
+                                </strong>
+                              </td>
 
-                            <td>{r.overtime_days}</td>
+                              <td>
+                                {r.weekdays_present} / {workingDays}
+                              </td>
 
-                            <td>
-                              {num(r.attendance_pct)}%
-                            </td>
+                              <td>{r.overtime_days}</td>
 
-                            <td>
-                              {num(r.points_pct)}%
-                            </td>
+                              <td>
+                                {num(r.attendance_pct)}%
+                              </td>
 
-                            <td>
-                              <span
-                                className="sp-perf-badge"
-                                style={{
-                                  background:
-                                    statusTone.background,
-                                  color: statusTone.color,
-                                }}
-                              >
-                                {belowStandard
-                                  ? "Di bawah standar"
-                                  : "Sesuai / di atas standar"}
-                              </span>
-                            </td>
-                          </tr>
+                              <td>
+                                {num(r.points_pct)}%
+                              </td>
+
+                              <td>
+                                {Number(r.obstacle_deduction) > 0 ? (
+                                  <span className="sp-perf-problem">
+                                    −{num(r.obstacle_deduction, 0)}
+                                  </span>
+                                ) : (
+                                  "-"
+                                )}
+                              </td>
+
+                              <td>
+                                <span
+                                  className="sp-perf-badge"
+                                  style={{
+                                    background:
+                                      statusTone.background,
+                                    color: statusTone.color,
+                                  }}
+                                >
+                                  {belowStandard
+                                    ? "Di bawah standar"
+                                    : "Sesuai / di atas standar"}
+                                </span>
+                              </td>
+                            </tr>
+
+                            {isOpen && (
+                              <tr className="sp-perf-detail-row">
+                                <td colSpan={12}>
+                                  <MonthDetail
+                                    r={r}
+                                    workingDays={workingDays}
+                                  />
+                                </td>
+                              </tr>
+                            )}
+                          </Fragment>
                         );
                       })
                     )}
@@ -635,6 +1080,8 @@ function FieldPerformance({
               />
             </>
           )}
+
+          {/* ================= PERFORMANCE KUMULATIF ================= */}
 
           {activeTab === "cumulative" && (
             <>
@@ -676,6 +1123,7 @@ function FieldPerformance({
                 <table className="sp-perf-table">
                   <thead>
                     <tr>
+                      <th />
                       <th>Peringkat</th>
                       <th>Nama Karyawan</th>
                       <th>Posisi</th>
@@ -693,7 +1141,7 @@ function FieldPerformance({
                     {pagedCumulative.length === 0 ? (
                       <tr>
                         <td
-                          colSpan={10}
+                          colSpan={11}
                           className="sp-perf-empty"
                         >
                           Belum ada data performance kumulatif.
@@ -702,57 +1150,168 @@ function FieldPerformance({
                     ) : (
                       pagedCumulative.map((r) => {
                         const position =
-                          employeeMap[
-                            String(r.person_batch)
-                          ]?.position ??
-                          r.employee_position ??
-                          "-";
+                          displayPosition(getPosition(r));
+
+                        const isOpen =
+                          openCumulative === r.person_batch;
 
                         return (
-                          <tr key={r.person_batch}>
-                            <td>
-                              <strong>
-                                {r.rank === 1
-                                  ? "🥇 1"
-                                  : r.rank === 2
-                                    ? "🥈 2"
-                                    : r.rank === 3
-                                      ? "🥉 3"
-                                      : r.rank}
-                              </strong>
-                            </td>
+                          <Fragment key={r.person_batch}>
+                            <tr>
+                              <td>
+                                <button
+                                  type="button"
+                                  className="sp-perf-expand"
+                                  aria-label={
+                                    isOpen
+                                      ? "Tutup rincian bulanan"
+                                      : "Buka rincian bulanan"
+                                  }
+                                  onClick={() =>
+                                    setOpenCumulative(
+                                      isOpen
+                                        ? null
+                                        : r.person_batch,
+                                    )
+                                  }
+                                >
+                                  {isOpen ? "▾" : "▸"}
+                                </button>
+                              </td>
 
-                            <td>
-                              {r.employee_name ??
-                                "Nama tidak tersedia"}
-                            </td>
+                              <td>
+                                <strong>
+                                  {r.rank === 1
+                                    ? "🥇 1"
+                                    : r.rank === 2
+                                      ? "🥈 2"
+                                      : r.rank === 3
+                                        ? "🥉 3"
+                                        : r.rank}
+                                </strong>
+                              </td>
 
-                            <td>{position}</td>
+                              <td>
+                                <strong>
+                                  {r.employee_name ??
+                                    "Nama tidak tersedia"}
+                                </strong>
+                                <div className="sp-muted">
+                                  {r.person_batch}
+                                </div>
+                              </td>
 
-                            <td>{r.total_months}</td>
+                              <td>{position}</td>
 
-                            <td>{num(r.total_points)}</td>
+                              <td>{r.total_months}</td>
 
-                            <td>
-                              {num(r.total_visual_km)}
-                            </td>
+                              <td>{num(r.total_points)}</td>
 
-                            <td>
-                              {num(r.total_marking_pairs)}
-                            </td>
+                              <td>
+                                {num(r.total_visual_km)}
+                              </td>
 
-                            <td>
-                              {num(r.savings_balance)}
-                            </td>
+                              <td>
+                                {num(r.total_marking_pairs)}
+                              </td>
 
-                            <td>{r.total_overtime_days}</td>
+                              <td>
+                                {num(r.savings_balance)}
+                              </td>
 
-                            <td>
-                              <strong>
-                                {num(r.total_performance)}
-                              </strong>
-                            </td>
-                          </tr>
+                              <td>{r.total_overtime_days}</td>
+
+                              <td>
+                                <strong>
+                                  {num(r.total_performance)}
+                                </strong>
+                              </td>
+                            </tr>
+
+                            {isOpen && (
+                              <tr className="sp-perf-detail-row">
+                                <td colSpan={11}>
+                                  <div className="sp-perf-scroll">
+                                    <table className="sp-perf-table">
+                                      <thead>
+                                        <tr>
+                                          <th>Bulan</th>
+                                          <th>Hari Hadir</th>
+                                          <th>Kehadiran (%)</th>
+                                          <th>Poin (%)</th>
+                                          <th>Pengurangan</th>
+                                          <th>Total Poin</th>
+                                          <th>Visual (km)</th>
+                                          <th>Marking (pairs)</th>
+                                          <th>Tabungan Masuk</th>
+                                          <th>Tabungan Terpakai</th>
+                                          <th>Saldo Tabungan</th>
+                                          <th>Performance</th>
+                                        </tr>
+                                      </thead>
+
+                                      <tbody>
+                                        {r.monthly_details.map((m) => (
+                                          <tr key={m.period}>
+                                            <td>{fmtPeriod(m.period)}</td>
+
+                                            <td>
+                                              {m.weekdays_present} /{" "}
+                                              {m.working_days_as_of}
+                                            </td>
+
+                                            <td>
+                                              {num(m.attendance_pct)}%
+                                            </td>
+
+                                            <td>
+                                              {num(m.points_pct)}%
+                                            </td>
+
+                                            <td>
+                                              {m.penalty_points > 0
+                                                ? `−${num(m.penalty_points, 0)}`
+                                                : "-"}
+                                            </td>
+
+                                            <td>
+                                              {num(m.total_points)}
+                                            </td>
+
+                                            <td>
+                                              {num(m.visual_km)}
+                                            </td>
+
+                                            <td>
+                                              {num(m.marking_pairs)}
+                                            </td>
+
+                                            <td>
+                                              {num(m.savings_earned)}
+                                            </td>
+
+                                            <td>
+                                              {num(m.savings_used)}
+                                            </td>
+
+                                            <td>
+                                              {num(m.savings_balance)}
+                                            </td>
+
+                                            <td>
+                                              <strong>
+                                                {num(m.performance_score)}
+                                              </strong>
+                                            </td>
+                                          </tr>
+                                        ))}
+                                      </tbody>
+                                    </table>
+                                  </div>
+                                </td>
+                              </tr>
+                            )}
+                          </Fragment>
                         );
                       })
                     )}
@@ -765,94 +1324,6 @@ function FieldPerformance({
                 count={cumulativeRows.length}
                 onChange={setPage}
               />
-
-              {pagedCumulative.length > 0 && (
-                <div className="sp-perf-month-details">
-                  <h4>Rincian Performance per Bulan</h4>
-
-                  {pagedCumulative.map((r) => (
-                    <details key={r.person_batch}>
-                      <summary>
-                        {r.employee_name ??
-                          "Nama tidak tersedia"}
-                        {" — "}
-                        Total: {num(r.total_performance)}
-                      </summary>
-
-                      <div className="sp-perf-scroll">
-                        <table className="sp-perf-table">
-                          <thead>
-                            <tr>
-                              <th>Bulan</th>
-                              <th>Hari Hadir</th>
-                              <th>Kehadiran (%)</th>
-                              <th>Poin (%)</th>
-                              <th>Total Poin</th>
-                              <th>Visual (km)</th>
-                              <th>Marking (pairs)</th>
-                              <th>Tabungan Masuk</th>
-                              <th>Tabungan Terpakai</th>
-                              <th>Saldo Tabungan</th>
-                              <th>Performance</th>
-                            </tr>
-                          </thead>
-
-                          <tbody>
-                            {r.monthly_details.map((m) => (
-                              <tr key={m.period}>
-                                <td>{fmtPeriod(m.period)}</td>
-
-                                <td>
-                                  {m.weekdays_present} /{" "}
-                                  {m.working_days_as_of}
-                                </td>
-
-                                <td>
-                                  {num(m.attendance_pct)}%
-                                </td>
-
-                                <td>
-                                  {num(m.points_pct)}%
-                                </td>
-
-                                <td>
-                                  {num(m.total_points)}
-                                </td>
-
-                                <td>
-                                  {num(m.visual_km)}
-                                </td>
-
-                                <td>
-                                  {num(m.marking_pairs)}
-                                </td>
-
-                                <td>
-                                  {num(m.savings_earned)}
-                                </td>
-
-                                <td>
-                                  {num(m.savings_used)}
-                                </td>
-
-                                <td>
-                                  {num(m.savings_balance)}
-                                </td>
-
-                                <td>
-                                  <strong>
-                                    {num(m.performance_score)}
-                                  </strong>
-                                </td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    </details>
-                  ))}
-                </div>
-              )}
             </>
           )}
         </>
@@ -869,14 +1340,6 @@ function FieldPerformance({
 
         .sp-perf-head h3 {
           margin:0 0 4px;
-        }
-
-        .sp-perf-head p {
-          margin:0;
-          font-size:13px;
-          color:#5b6573;
-          max-width:620px;
-          line-height:1.6;
         }
 
         .sp-perf-tools {
@@ -955,7 +1418,11 @@ function FieldPerformance({
           color:#64748b;
           font-size:12px;
           line-height:1.6;
-          margin-top:12px;
+        }
+
+        .sp-muted {
+          color:#8a94a3;
+          font-size:11px;
         }
 
         .sp-perf-scroll {
@@ -983,11 +1450,45 @@ function FieldPerformance({
           font-weight:600;
         }
 
+        .sp-perf-expand {
+          border:0;
+          background:transparent;
+          cursor:pointer;
+          font-size:14px;
+          color:#475569;
+          padding:2px 6px;
+        }
+
+        .sp-perf-expand:hover {
+          color:#2563eb;
+        }
+
+        .sp-perf-table .sp-perf-detail-row > td {
+          white-space:normal;
+          background:#f8fafc;
+          padding:14px;
+        }
+
         .sp-perf-badge {
           display:inline-block;
           padding:2px 8px;
           border-radius:99px;
           font-size:12px;
+        }
+
+        .sp-perf-badge-ot {
+          background:#fef3c7;
+          color:#92400e;
+        }
+
+        .sp-perf-problem {
+          display:inline-block;
+          padding:2px 8px;
+          border-radius:99px;
+          font-size:12px;
+          font-weight:600;
+          background:#fee2e2;
+          color:#b91c1c;
         }
 
         .sp-perf-empty {
@@ -1024,35 +1525,6 @@ function FieldPerformance({
         .sp-perf-pager button:disabled {
           opacity:.5;
           cursor:not-allowed;
-        }
-
-        .sp-perf-month-details {
-          margin-top:22px;
-        }
-
-        .sp-perf-month-details h4 {
-          font-size:15px;
-          margin-bottom:12px;
-        }
-
-        .sp-perf-month-details details {
-          border:1px solid #e1e5ee;
-          border-radius:8px;
-          margin-bottom:8px;
-          overflow:hidden;
-        }
-
-        .sp-perf-month-details summary {
-          cursor:pointer;
-          padding:12px;
-          font-size:13px;
-          font-weight:600;
-          background:#f8fafc;
-        }
-
-        .sp-perf-month-details .sp-perf-scroll {
-          border:0;
-          border-radius:0;
         }
 
         @media(max-width:600px) {

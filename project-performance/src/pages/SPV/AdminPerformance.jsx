@@ -1,4 +1,5 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import * as XLSX from "xlsx";
 import { supabase } from "../../lib/supabase";
 import { recalculateAllAdminPerformanceFromScratch } from "../../lib/adminPerformanceCalculation";
 import {
@@ -182,6 +183,7 @@ export default function AdminPerformance({ employeeMap = {}, onRefreshKey, title
   const [reloadKey, setReloadKey] = useState(0);
   const [recalculating, setRecalculating] = useState(false);
   const [recalcMessage, setRecalcMessage] = useState("");
+  const [exporting, setExporting] = useState(false);
 
   const handleRecalculateAll = async () => {
     const confirmed = window.confirm(
@@ -366,6 +368,55 @@ export default function AdminPerformance({ employeeMap = {}, onRefreshKey, title
     [cumulativeRows],
   );
 
+  const handleDownload = async (allMonths) => {
+    const selectedRecords = (allMonths ? latestRecords : monthRecords).filter((record) =>
+      matchesSearch(record.no_batch),
+    );
+    if (selectedRecords.length === 0) return;
+
+    setExporting(true);
+    try {
+      const rows = selectedRecords.map((record) => ({
+        Bulan: record.period_month,
+        "Nama karyawan": nameOf(record.no_batch),
+        "No. batch": record.no_batch,
+        "Hari hadir": record.days_present,
+        "Hari kerja": record.working_days,
+        "Hari lembur": record.overtime_days_worked,
+        "Total joint": record.total_work_units,
+        Segment: record.total_segments,
+        "Joint per hari": record.units_per_day,
+        "Standar joint per hari": record.standard_units_per_day,
+        "Segment per hari": record.segments_per_day,
+        "Standar segment per hari": record.standard_segments_per_day,
+        "Poin volume": record.volume_points,
+        "Skor kehadiran": record.attendance_score,
+        "Poin kehadiran": record.attendance_points,
+        Penalti: record.penalty_points,
+        "Total poin": record.monthly_total_points,
+        Status: record.attendance_only
+          ? "Absensi saja"
+          : record.below_standard
+            ? "Di bawah standar"
+            : "Sesuai / di atas standar",
+      }));
+      const workbook = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(
+        workbook,
+        XLSX.utils.json_to_sheet(rows),
+        "Performance Admin",
+      );
+      XLSX.writeFile(
+        workbook,
+        `performance_admin_${allMonths ? "semua_bulan" : currentPeriod}.xlsx`,
+      );
+    } catch (exportError) {
+      setError(`Gagal mengunduh performance: ${exportError.message}`);
+    } finally {
+      setExporting(false);
+    }
+  };
+
   /* ---------------- RENDER ---------------- */
 
     const renderStatusBadge = (belowStandard) => {
@@ -439,6 +490,44 @@ export default function AdminPerformance({ employeeMap = {}, onRefreshKey, title
           value={search}
           onChange={(event) => setSearch(event.target.value)}
         />
+        {activeTab === "monthly" && (
+          <button
+            type="button"
+            className="sp-perf-recalc"
+            aria-label={
+              exporting
+                ? "Menyiapkan unduhan performance bulan terpilih"
+                : `Unduh performance ${monthLabelOf(currentPeriod)}`
+            }
+            title={`Unduh performance ${monthLabelOf(currentPeriod)}`}
+            onClick={() => handleDownload(false)}
+            disabled={loading || exporting || !currentPeriod || monthRecords.length === 0}
+          >
+            <i
+              className={`bi ${exporting ? "bi-hourglass-split" : "bi-download"}`}
+              aria-hidden="true"
+            ></i>
+          </button>
+        )}
+        {activeTab === "cumulative" && (
+          <button
+            type="button"
+            className="sp-perf-recalc"
+            aria-label={
+              exporting
+                ? "Menyiapkan unduhan performance semua bulan"
+                : "Unduh performance semua bulan"
+            }
+            title="Unduh performance semua bulan"
+            onClick={() => handleDownload(true)}
+            disabled={loading || exporting || latestRecords.length === 0}
+          >
+            <i
+              className={`bi ${exporting ? "bi-hourglass-split" : "bi-download"}`}
+              aria-hidden="true"
+            ></i>
+          </button>
+        )}
       </div>
 
       {loading ? (

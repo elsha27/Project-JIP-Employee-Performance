@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import * as XLSX from "xlsx";
 // Sesuaikan path ini dengan lokasi supabase di project Anda
 import { supabase } from "../../lib/supabase";
 // Sesuaikan path ini dengan lokasi FieldDailyReportImport di project Anda
@@ -333,6 +334,57 @@ const renderFieldDetail = (group, segmentMap) => {
   );
 };
 
+const dailyExportRows = (groups, tab, batchMap, segmentMap) =>
+  groups.flatMap((group) => {
+    const employeeKey = tab === "lapangan" ? group.batch_pmcow : group.no_batch;
+    const base = {
+      Tanggal: group.report_date ?? "",
+      "Nama karyawan": batchMap[employeeKey]?.employee_name ?? employeeKey ?? "",
+      "No. Batch": employeeKey ?? "",
+      "Jam datang": group.clock_in ?? "",
+      "Jam pulang": group.clock_out ?? "",
+      "Dikirim pada": group.created_at ?? "",
+    };
+
+    if (tab === "lapangan") {
+      return (group.items.length ? group.items : [{}]).map((item) => ({
+        ...base,
+        "Jenis pekerjaan": item.work_type ?? "",
+        "No. SPK": item.spk_no ?? "",
+        "Work Order": item.work_order ?? "",
+        Segment: item.work_type ? fieldSegmentLabel(item, segmentMap) : "",
+        "Joint awal": item.start_joint ?? "",
+        "Joint akhir": item.end_joint ?? "",
+        Status: item.status ?? "",
+        Job: isAttendanceRow(item) ? "" : item.job ?? 0,
+        "Jam mulai": hhmm(item.work_start),
+        "Jam selesai": hhmm(item.work_end),
+        "Kode crew": item.crew_code ?? "",
+        Crew: Array.isArray(item.crew_names)
+          ? item.crew_names.join(", ")
+          : item.crew_names ?? "",
+        Catatan: item.notes ?? "",
+      }));
+    }
+
+    return (group.items.length ? group.items : [{}]).map((item) => ({
+      ...base,
+      "No. SPK": item.spk_number ?? "",
+      "Work Order": item.work_order ?? "",
+      Segment:
+        item.work_order != null || item.spk_number != null
+          ? segmentLabelOf(item, segmentMap)
+          : "",
+      "Joint awal": item.start_joint ?? "",
+      "Joint akhir": item.end_joint ?? "",
+      Status: item.status_report ?? "",
+      "Progress (%)": item.progress ?? "",
+      Spot: Array.isArray(item.spot_names) ? item.spot_names.join(", ") : "",
+      Catatan: item.notes_report ?? "",
+      "Kegiatan lain": group.others.join("; "),
+    }));
+  });
+
 const styles = {
   head: {
     display: "flex",
@@ -383,6 +435,10 @@ export default function SpvDailyPanel({
   const [loadError, setLoadError] = useState("");
   const [modalImport, setModalImport] = useState(false);
   const [adaDataBaru, setAdaDataBaru] = useState(false);
+  const [loadingData, setLoadingData] = useState(true);
+  const [selectedMonth, setSelectedMonth] = useState("all");
+  const [downloadError, setDownloadError] = useState("");
+  const [downloading, setDownloading] = useState(false);
 
   const isLapangan = tab === "lapangan";
 
@@ -408,6 +464,8 @@ export default function SpvDailyPanel({
       } catch (err) {
         console.error("Gagal membaca daftar daily:", err);
         if (!cancelled) setLoadError(err?.message || "Gagal membaca data daily.");
+      } finally {
+        if (!cancelled) setLoadingData(false);
       }
     })();
     return () => {
@@ -453,6 +511,60 @@ export default function SpvDailyPanel({
   const fieldGroups = useMemo(() => groupFieldRows(fieldSource), [fieldSource]);
 
   const fieldCols = useMemo(() => fieldGroupColumns(batchMap), [batchMap]);
+  const activeGroups =
+    tab === "admin"
+      ? adminGroups
+      : tab === "drafter"
+        ? drafterGroups
+        : fieldGroups;
+  const availableMonths = useMemo(
+    () =>
+      [
+        ...new Set(
+          activeGroups
+            .map((group) => String(group.report_date ?? "").slice(0, 7))
+            .filter(Boolean),
+        ),
+      ].sort().reverse(),
+    [activeGroups],
+  );
+  const exportGroups = useMemo(
+    () =>
+      selectedMonth === "all"
+        ? activeGroups
+        : activeGroups.filter(
+            (group) => String(group.report_date ?? "").slice(0, 7) === selectedMonth,
+          ),
+    [activeGroups, selectedMonth],
+  );
+
+  const handleDownload = () => {
+    setDownloading(true);
+    setDownloadError("");
+    try {
+      const workbook = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(
+        workbook,
+        XLSX.utils.json_to_sheet(
+          dailyExportRows(exportGroups, tab, batchMap, segmentMap),
+        ),
+        tab === "lapangan"
+          ? "Daily Lapangan"
+          : tab === "drafter"
+            ? "Daily Drafter"
+            : "Daily Admin",
+      );
+      XLSX.writeFile(
+        workbook,
+        `daily_${tab}_${selectedMonth === "all" ? "semua_bulan" : selectedMonth}.xlsx`,
+      );
+    } catch (err) {
+      console.error("Gagal mengunduh daily:", err);
+      setDownloadError(err?.message || "Gagal membuat file Excel daily.");
+    } finally {
+      setDownloading(false);
+    }
+  };
 
 return (
   <>
@@ -513,7 +625,11 @@ return (
               role="tab"
               aria-selected={tab === id}
               className={tab === id ? "sp-tab active" : "sp-tab"}
-              onClick={() => setTab(id)}
+              onClick={() => {
+                setTab(id);
+                setSelectedMonth("all");
+                setDownloadError("");
+              }}
             >
               {label} <span className="sp-count">{count}</span>
             </button>
@@ -521,6 +637,77 @@ return (
         </div>
 
         {loadError && <div className="sp-empty">{loadError}</div>}
+        {downloadError && (
+          <div className="sp-alert sp-alert-error" role="alert">
+            {downloadError}
+          </div>
+        )}
+
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 8,
+            flexWrap: "wrap",
+            margin: "14px 0",
+          }}
+        >
+          <label htmlFor="spv-daily-export-month">Bulan data:</label>
+          <select
+            id="spv-daily-export-month"
+            value={selectedMonth}
+            onChange={(event) => setSelectedMonth(event.target.value)}
+            style={{
+              padding: "6px 10px",
+              border: "1px solid #cfd5de",
+              borderRadius: 6,
+              fontSize: 13,
+            }}
+          >
+            <option value="all">Semua bulan</option>
+            {availableMonths.map((month) => (
+              <option key={month} value={month}>
+                {new Date(`${month}-01T12:00:00`).toLocaleDateString("id-ID", {
+                  month: "long",
+                  year: "numeric",
+                })}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            style={{
+              ...styles.importButton,
+              backgroundColor: "#0d6efd",
+              padding: "7px 12px",
+              fontSize: "12px",
+            }}
+            aria-label={
+              loadingData || downloading
+                ? "Menyiapkan unduhan daily"
+                : `Unduh daily ${
+                    selectedMonth === "all" ? "semua bulan" : selectedMonth
+                  }`
+            }
+            title={`Unduh daily ${
+              selectedMonth === "all" ? "semua bulan" : selectedMonth
+            }`}
+            onClick={handleDownload}
+            disabled={
+              loadingData ||
+              Boolean(loadError) ||
+              downloading ||
+              exportGroups.length === 0
+            }
+          >
+            <i
+              className={`bi ${
+                loadingData || downloading ? "bi-hourglass-split" : "bi-download"
+              }`}
+              aria-hidden="true"
+            ></i>
+          </button>
+        </div>
 
         {tab === "admin" && (
           <DataTable
