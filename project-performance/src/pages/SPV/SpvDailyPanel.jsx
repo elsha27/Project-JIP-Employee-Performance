@@ -528,7 +528,7 @@ export default function SpvDailyPanel({
       ].sort().reverse(),
     [activeGroups],
   );
-  const exportGroups = useMemo(
+  const monthFilteredGroups = useMemo(
     () =>
       selectedMonth === "all"
         ? activeGroups
@@ -546,7 +546,7 @@ export default function SpvDailyPanel({
       XLSX.utils.book_append_sheet(
         workbook,
         XLSX.utils.json_to_sheet(
-          dailyExportRows(exportGroups, tab, batchMap, segmentMap),
+          dailyExportRows(monthFilteredGroups, tab, batchMap, segmentMap),
         ),
         tab === "lapangan"
           ? "Daily Lapangan"
@@ -652,7 +652,7 @@ return (
             margin: "14px 0",
           }}
         >
-          <label htmlFor="spv-daily-export-month">Bulan data:</label>
+          <label htmlFor="spv-daily-export-month">Filter bulan:</label>
           <select
             id="spv-daily-export-month"
             value={selectedMonth}
@@ -697,7 +697,7 @@ return (
               loadingData ||
               Boolean(loadError) ||
               downloading ||
-              exportGroups.length === 0
+              monthFilteredGroups.length === 0
             }
           >
             <i
@@ -713,7 +713,7 @@ return (
           <DataTable
             key="admin"
             columns={dailyCols}
-            rows={adminGroups}
+            rows={monthFilteredGroups}
             rowKey={(r) => r.key}
             renderDetail={(r) => renderDailyDetail(r, segmentMap)}
             searchGet={(r) => dailySearchText(r, segmentMap)}
@@ -725,7 +725,7 @@ return (
           <DataTable
             key="drafter"
             columns={dailyCols}
-            rows={drafterGroups}
+            rows={monthFilteredGroups}
             rowKey={(r) => r.key}
             renderDetail={(r) => renderDailyDetail(r, segmentMap)}
             searchGet={(r) => dailySearchText(r, segmentMap)}
@@ -737,7 +737,7 @@ return (
           <DataTable
             key="lapangan"
             columns={fieldCols}
-            rows={fieldGroups}
+            rows={monthFilteredGroups}
             rowKey={(r) => r.key}
             renderDetail={(r) => renderFieldDetail(r, segmentMap)}
             searchGet={(r) => fieldSearchText(r, segmentMap)}
