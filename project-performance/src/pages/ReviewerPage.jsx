@@ -365,12 +365,24 @@ export default function ReviewerPage() {
     });
   }, [segments, fieldReports, officeReports, employeeMap]);
 
+  // SPK yang di-CLOSE keluar dari total SPK, total segment, segment on going, dan segment finish
   const summary = useMemo(() => {
-    const finished = segmentRows.filter(isFinishedSegment).length;
+    const closedKeys = new Set(
+      spkRecords
+        .filter(isClosedSpk)
+        .map((spk) => normalizeIdentifier(spk.spk_number)),
+    );
+    const activeSegments = segmentRows.filter(
+      (segment) => !closedKeys.has(normalizeIdentifier(segment.spk_number)),
+    );
+    const finished = activeSegments.filter(isFinishedSegment).length;
+
     return {
+      activeSpk: spkRecords.length - closedKeys.size,
+      activeSegments: activeSegments.length,
       finished,
-      ongoing: segmentRows.length - finished,
-      closedSpk: spkRecords.filter(isClosedSpk).length,
+      ongoing: activeSegments.length - finished,
+      closedSpk: closedKeys.size,
     };
   }, [segmentRows, spkRecords]);
 
@@ -620,7 +632,7 @@ export default function ReviewerPage() {
                 <div className="sp-card">
                   <span>Total SPK &amp; segment</span>
                   <strong>
-                    {spkRecords.length} <small>SPK</small> · {segmentRows.length}{" "}
+                    {summary.activeSpk} <small>SPK</small> · {summary.activeSegments}{" "}
                     <small>segment</small>
                   </strong>
                 </div>
