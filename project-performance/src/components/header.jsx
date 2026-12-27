@@ -1,5 +1,13 @@
 import { NavLink } from "react-router-dom";
 
+/* ===== ATUR UKURAN LOGO DI SINI (tinggi dalam px) ===== */
+const LOGO_DANANTARA_HEIGHT = 25; // logo Danantara
+const LOGO_SUCOFINDO_HEIGHT = 52; // logo Sucofindo
+const LOGO_GAP = 14; // jarak antar logo
+const LOGO_SHIFT_LEFT = 60; // geser kedua logo ke KIRI (px); 0 = posisi awal, makin besar makin ke kiri
+/* Tinggi header tetap selama tinggi logo tidak lebih dari ±52px.
+   Kalau logo dibesarkan lagi, kurangi padding pada .header .branding di bagian style. */
+
 function Header() {
   return (
     <header id="header" className="header fixed-top">
@@ -33,8 +41,17 @@ function Header() {
 
       <div className="branding d-flex align-items-cente">
         <div className="container position-relative d-flex align-items-center justify-content-between">
-          <a href="index.html" className="logo d-flex align-items-center">
-            <img src="assets/img/LogoSucofindo.png" alt="" />
+          <a href="index.html" className="logo d-flex align-items-center header-logos">
+            <img
+              src="assets/img/logodanantara.png"
+              alt="Danantara"
+              className="header-logo-danantara"
+            />
+            <img
+              src="assets/img/LogoSucofindo.png"
+              alt="Sucofindo"
+              className="header-logo-sucofindo"
+            />
           </a>
 
           <nav id="navmenu" className="navmenu">
@@ -65,6 +82,48 @@ function Header() {
           </nav>
         </div>
       </div>
+
+      {/* Logo diperbesar, tinggi header tetap (padding atas-bawah dikurangi) */}
+      <style>{`
+        .header .branding {
+          padding-top: 4px;
+          padding-bottom: 4px;
+        }
+
+        .header .header-logos {
+          gap: ${LOGO_GAP}px;
+          margin-left: -${LOGO_SHIFT_LEFT}px;
+        }
+
+        .header .header-logos img {
+          width: auto;
+          margin-right: 0;
+        }
+
+        .header .header-logos .header-logo-danantara {
+          max-height: ${LOGO_DANANTARA_HEIGHT}px;
+        }
+
+        .header .header-logos .header-logo-sucofindo {
+          max-height: ${LOGO_SUCOFINDO_HEIGHT}px;
+        }
+
+        /* layar HP: logo diperkecil supaya muat */
+        @media (max-width: 575px) {
+          .header .header-logos {
+            gap: 8px;
+            margin-left: 0;
+          }
+
+          .header .header-logos .header-logo-danantara {
+            max-height: ${Math.round(LOGO_DANANTARA_HEIGHT * 0.77)}px;
+          }
+
+          .header .header-logos .header-logo-sucofindo {
+            max-height: ${Math.round(LOGO_SUCOFINDO_HEIGHT * 0.77)}px;
+          }
+        }
+      `}</style>
     </header>
   );
 }
