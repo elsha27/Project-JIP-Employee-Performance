@@ -1520,13 +1520,33 @@ function FieldDailyReport() {
                                                                             : ' UTM / On Plot'}
                                                                         )
                                                                         <input
+                                                                            type="number"
+                                                                            min="0"
+                                                                            step="any"
                                                                             value={segment.job}
+                                                                            onKeyDown={(e) => {
+                                                                                if (
+                                                                                    e.key === '-' ||
+                                                                                    e.key === 'Subtract'
+                                                                                ) {
+                                                                                    e.preventDefault();
+                                                                                }
+                                                                            }}
                                                                             onChange={(e) =>
                                                                                 updateSegment(
                                                                                     i,
                                                                                     j,
                                                                                     'job',
-                                                                                    e.target.value,
+                                                                                    e.target.value === ''
+                                                                                        ? ''
+                                                                                        : String(
+                                                                                              Math.max(
+                                                                                                  0,
+                                                                                                  Number(
+                                                                                                      e.target.value,
+                                                                                                  ) || 0,
+                                                                                              ),
+                                                                                          ),
                                                                                 )
                                                                             }
                                                                             placeholder="Contoh: 51"

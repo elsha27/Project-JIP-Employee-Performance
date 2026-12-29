@@ -202,6 +202,7 @@ function MonthDetail({ r, workingDays }) {
                   <th>Jenis</th>
                   <th>Segment</th>
                   <th>Pekerjaan</th>
+                  <th>Saldo terpakai</th>
                   <th>Poin harian</th>
                 </tr>
               </thead>
@@ -239,6 +240,8 @@ function MonthDetail({ r, workingDays }) {
                           : ""}
                       </div>
                     </td>
+
+                    <td>{num(d.savings_used)}</td>
 
                     <td>
                       <strong>{num(d.net_points)}</strong>

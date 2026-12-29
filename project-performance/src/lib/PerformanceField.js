@@ -42,8 +42,9 @@ const getDateOnly = (value) => String(value ?? "").slice(0, 10);
 
 const getMonthKey = (date) => getDateOnly(date).slice(0, 7);
 
+// "|| 0" mengubah -0 menjadi 0
 const round2 = (value) =>
-  Math.round((Number(value) + Number.EPSILON) * 100) / 100;
+  Math.round((Number(value) + Number.EPSILON) * 100) / 100 || 0;
 
 const makeKey = (date, batch) =>
   `${date}|${String(batch ?? "").trim()}`;
@@ -995,7 +996,7 @@ export async function fetchFieldDailyDetail(
 
   const personDay = new Map();
 
-  pmcowDay.forEach((item, key) => {
+  pmcowDay.forEach((item) => {
     const date = item.date;
 
     if (!personDay.has(date)) {
@@ -1025,12 +1026,14 @@ export async function fetchFieldDailyDetail(
   const allDays = Array.from(personDay.values())
     .sort((a, b) => a.date.localeCompare(b.date))
     .map((day) => {
+      const balanceBefore = balance;
+
       const { effectiveJobs, earned, used } = applyJobSavings(
         day.jobs,
-        balance,
+        balanceBefore,
       );
 
-      balance = round2(balance + earned - used);
+      balance = round2(balanceBefore + earned - used);
 
       const points =
         effectiveJobs * POINT_PER_JOB +
@@ -1046,8 +1049,10 @@ export async function fetchFieldDailyDetail(
         jobs: day.jobs,
         visual_km: day.visual_km,
         marking_pairs: day.marking_pairs,
-        savings_earned: earned,
-        savings_used: used,
+        savings_earned: round2(earned),
+        savings_used: round2(used),
+        savings_balance_before: balanceBefore,
+        savings_balance: balance,
         points: round2(points),
         penalty: 0,
         net_points: round2(points),
