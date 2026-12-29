@@ -26,7 +26,7 @@ export default function SpvKaryawan({ employees, onChanged }) {
 
   const columns = useMemo(
     () => [
-      { key: "no_batch", label: "No. batch", type: "text", get: (r) => r.no_batch ?? "" },
+      { key: "no_batch", label: "NIP", type: "text", get: (r) => r.no_batch ?? "" },
       { key: "employee_name", label: "Nama karyawan", type: "text", get: (r) => r.employee_name ?? "" },
       {
         key: "employee_position",

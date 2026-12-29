@@ -27,9 +27,6 @@ export const VISUAL_POINT_PER_KM = 1;
 
 export const MARKING_METERS_PER_PAIR = 1.2;
 
-export const HOLIDAY_API_URL =
-  "https://api-harilibur.vercel.app/api";
-
 /* =====================================================================
    HELPER
    ===================================================================== */
@@ -48,14 +45,6 @@ const getMonthKey = (date) => getDateOnly(date).slice(0, 7);
 const round2 = (value) =>
   Math.round((Number(value) + Number.EPSILON) * 100) / 100;
 
-const normalizeDate = (value) => {
-  const [year, month, day] = getDateOnly(value).split("-");
-
-  if (!year || !month || !day) return "";
-
-  return `${year}-${pad2(month)}-${pad2(day)}`;
-};
-
 const makeKey = (date, batch) =>
   `${date}|${String(batch ?? "").trim()}`;
 
@@ -71,25 +60,6 @@ const isWeekend = (date) => {
   const day = new Date(`${date}T12:00:00`).getDay();
 
   return day === 0 || day === 6;
-};
-
-const isNonWorkingDay = (date, holidaySet) =>
-  isWeekend(date) || holidaySet.has(date);
-
-const buildHolidaySet = (holidays = []) => {
-  const safeHolidays = Array.isArray(holidays) ? holidays : [];
-
-  return new Set(
-    safeHolidays
-      .map((holiday) =>
-        normalizeDate(
-          typeof holiday === "string"
-            ? holiday
-            : holiday?.holiday_date,
-        ),
-      )
-      .filter(Boolean),
-  );
 };
 
 /* =====================================================================
@@ -143,10 +113,7 @@ export const meterToMarkingPairs = (meters) => {
    HARI KERJA
    ===================================================================== */
 
-export function getWorkingDaysInMonth(
-  period,
-  holidaySet = new Set(),
-) {
+export function getWorkingDaysInMonth(period) {
   if (!period) return 0;
 
   const [year, month] = period.split("-").map(Number);
@@ -158,7 +125,7 @@ export function getWorkingDaysInMonth(
   for (let day = 1; day <= totalDays; day += 1) {
     const iso = `${year}-${pad2(month)}-${pad2(day)}`;
 
-    if (!isNonWorkingDay(iso, holidaySet)) {
+    if (!isWeekend(iso)) {
       workingDays += 1;
     }
   }
@@ -168,11 +135,7 @@ export function getWorkingDaysInMonth(
 
 export const getWeekdaysInMonth = getWorkingDaysInMonth;
 
-export function getWorkingDaysInRange(
-  first,
-  last,
-  holidaySet = new Set(),
-) {
+export function getWorkingDaysInRange(first, last) {
   if (!first || !last || last < first) return 0;
 
   const start = new Date(`${first}T12:00:00`);
@@ -183,7 +146,7 @@ export function getWorkingDaysInRange(
   while (start <= end) {
     const iso = formatISODate(start);
 
-    if (!isNonWorkingDay(iso, holidaySet)) {
+    if (!isWeekend(iso)) {
       workingDays += 1;
     }
 
@@ -243,14 +206,12 @@ export const applyJobSavings = (
 };
 
 /* =====================================================================
-   PERHITUNGAN PERFORMANCE LAMA
-   Tetap disediakan untuk kompatibilitas fungsi lain.
+   PERHITUNGAN PERFORMANCE BULANAN
    ===================================================================== */
 
 export function computeFieldPerformance({
   fieldReports = [],
   employees = [],
-  holidays = [],
   fieldObstacles = [],
   today = formatISODate(new Date()),
 }) {
@@ -265,8 +226,6 @@ export function computeFieldPerformance({
   const safeObstacles = Array.isArray(fieldObstacles)
     ? fieldObstacles
     : [];
-
-  const holidaySet = buildHolidaySet(holidays);
 
   const employeeByBatch = new Map(
     safeEmployees
@@ -396,7 +355,7 @@ export function computeFieldPerformance({
         person_batch: person,
         report_date: date,
         period: getMonthKey(date),
-        is_overtime: isNonWorkingDay(date, holidaySet),
+        is_overtime: isWeekend(date),
         jobs: 0,
         other_points: 0,
         points: 0,
@@ -586,15 +545,11 @@ export function computeFieldPerformance({
   const results = [];
 
   monthly.forEach((item) => {
-    const weekdays = getWorkingDaysInMonth(
-      item.period,
-      holidaySet,
-    );
+    const weekdays = getWorkingDaysInMonth(item.period);
 
     const workingDaysAsOf = getWorkingDaysInRange(
       `${item.period}-01`,
       item.as_of,
-      holidaySet,
     );
 
     const deduction =
@@ -739,123 +694,46 @@ export function calculateCumulativePerformance(
 }
 
 /* =====================================================================
-   SINKRON HARI LIBUR
-   ===================================================================== */
-
-export async function syncHolidays(year) {
-  const targetYear = Number(year);
-
-  if (!Number.isInteger(targetYear)) {
-    throw new Error("Tahun libur tidak valid");
-  }
-
-  const response = await fetch(
-    `${HOLIDAY_API_URL}?year=${targetYear}`,
-  );
-
-  if (!response.ok) {
-    throw new Error(
-      `API hari libur gagal: HTTP ${response.status}`,
-    );
-  }
-
-  const data = await response.json();
-
-  if (!Array.isArray(data) || data.length === 0) {
-    throw new Error(
-      `Data hari libur tahun ${targetYear} belum tersedia di API`,
-    );
-  }
-
-  const rows = data
-    .filter(
-      (item) => item.is_national_holiday === true,
-    )
-    .map((item) => ({
-      holiday_date: normalizeDate(item.holiday_date),
-      holiday_name: String(
-        item.holiday_name ?? "",
-      ).trim(),
-      type: "nasional",
-      source: "api",
-    }))
-    .filter(
-      (row) => row.holiday_date && row.holiday_name,
-    );
-
-  if (rows.length === 0) {
-    throw new Error(
-      `Tidak ada libur nasional untuk tahun ${targetYear}`,
-    );
-  }
-
-  const { error } = await supabase
-    .from("holidays")
-    .upsert(rows, {
-      onConflict: "holiday_date",
-      ignoreDuplicates: true,
-    });
-
-  if (error) {
-    throw new Error(
-      `Gagal menyimpan hari libur: ${error.message}`,
-    );
-  }
-
-  return rows.length;
-}
-
-/* =====================================================================
-   AMBIL PERFORMANCE LANGSUNG DARI SQL VIEW
+   AMBIL PERFORMANCE (dihitung di React)
    ===================================================================== */
 
 export async function calculateFieldPerformance() {
-  const { data, error } = await supabase.rpc("get_field_performance");
+  try {
+    const [fieldReports, employees, fieldObstacles] = await Promise.all([
+      fetchAllRows(() =>
+        supabase
+          .from("field_daily_reports")
+          .select(
+            "report_date, batch_pmcow, crew_batches, work_type, job, total_length, spk_no, work_order",
+          )
+          .order("report_date", { ascending: true })
+          .order("id", { ascending: true }),
+      ),
+      fetchAllRows(() =>
+        supabase
+          .from("employees")
+          .select("no_batch, employee_name, employee_position, admin_batch")
+          .order("no_batch", { ascending: true }),
+      ),
+      fetchAllRows(() =>
+        supabase
+          .from("daily_report_office")
+          .select("no_batch, spk_number, work_order, field_obstacle")
+          .eq("field_obstacle", true)
+          .order("daily_admin_id", { ascending: true }),
+      ),
+    ]);
 
-  if (error) {
+    return computeFieldPerformance({
+      fieldReports,
+      employees,
+      fieldObstacles,
+    });
+  } catch (error) {
     throw new Error(
       `Gagal mengambil data performance: ${error.message}`,
     );
   }
-
-  const sorted = [...(data ?? [])].sort((a, b) => {
-    const pa = String(a.period ?? "");
-    const pb = String(b.period ?? "");
-
-    if (pa !== pb) return pb.localeCompare(pa);
-
-    return (
-      (Number(b.performance_score) || 0) -
-      (Number(a.performance_score) || 0)
-    );
-  });
-
-  return sorted.map((row) => ({
-    ...row,
-
-    // Kolom SQL period bertipe DATE.
-    // UI memakai format YYYY-MM.
-    period: String(row.period ?? "").slice(0, 7),
-
-    total_points: Number(row.total_points) || 0,
-    weekdays_present: Number(row.weekdays_present) || 0,
-    overtime_days: Number(row.overtime_days) || 0,
-    weekdays: Number(row.weekdays) || 0,
-
-    attendance_pct: Number(row.attendance_pct) || 0,
-    points_pct: Number(row.points_pct) || 0,
-    performance_score: Number(row.performance_score) || 0,
-
-    visual_km: Number(row.visual_km) || 0,
-    marking_pairs: Number(row.marking_pairs) || 0,
-
-    savings_earned: Number(row.savings_earned) || 0,
-    savings_used: Number(row.savings_used) || 0,
-    savings_balance: Number(row.savings_balance) || 0,
-
-    working_days_as_of:
-      Number(row.working_days_as_of ?? row.weekdays) || 0,
-  }));
 }
 
 /* =====================================================================
@@ -888,23 +766,18 @@ export async function fetchPmcowSavings(
     };
   }
 
-  const { data: mine, error } = await supabase
-    .from("field_daily_reports")
-    .select("report_date, batch_pmcow, crew_batches")
-    .or(
-      `batch_pmcow.eq.${batch},crew_batches.cs.{${batch}}`,
-    );
-
-  if (error) {
-    throw new Error(
-      `Gagal mengambil data tabungan: ${error.message}`,
-    );
-  }
+  const mine = await fetchAllRows(() =>
+    supabase
+      .from("field_daily_reports")
+      .select("report_date, batch_pmcow, crew_batches")
+      .or(`batch_pmcow.eq.${batch},crew_batches.cs.{${batch}}`)
+      .order("id", { ascending: true }),
+  );
 
   const joined = new Set();
   const pmcows = new Set();
 
-  (mine ?? []).forEach((row) => {
+  mine.forEach((row) => {
     const date = getDateOnly(row.report_date);
     const pmcow = String(
       row.batch_pmcow ?? "",
@@ -923,22 +796,17 @@ export async function fetchPmcowSavings(
     };
   }
 
-  const { data, error: jobError } = await supabase
-    .from("field_daily_reports")
-    .select(
-      "report_date, batch_pmcow, job, work_type",
-    )
-    .in("batch_pmcow", Array.from(pmcows));
-
-  if (jobError) {
-    throw new Error(
-      `Gagal mengambil data tabungan: ${jobError.message}`,
-    );
-  }
+  const data = await fetchAllRows(() =>
+    supabase
+      .from("field_daily_reports")
+      .select("report_date, batch_pmcow, job, work_type")
+      .in("batch_pmcow", Array.from(pmcows))
+      .order("id", { ascending: true }),
+  );
 
   const perDay = new Map();
 
-  (data ?? []).forEach((row) => {
+  data.forEach((row) => {
     if (getWorkCategory(row.work_type) !== "job") {
       return;
     }
@@ -996,7 +864,6 @@ export async function fetchPmcowSavings(
    - daily_report_office: no_batch (admin), spk_number, work_order,
      field_obstacle, report_date
    - employees: no_batch, admin_batch
-   - holidays: holiday_date
    ===================================================================== */
 
 const PAGE_LIMIT = 1000;
@@ -1124,21 +991,7 @@ export async function fetchFieldDailyDetail(
     }
   });
 
-  /* ---------- 4. Hari libur ---------- */
-
-  let holidaySet = new Set();
-
-  try {
-    const { data } = await supabase
-      .from("holidays")
-      .select("holiday_date");
-
-    holidaySet = buildHolidaySet(data ?? []);
-  } catch {
-    holidaySet = new Set();
-  }
-
-  /* ---------- 5. Gabungkan per hari untuk orang ini ---------- */
+  /* ---------- 4. Gabungkan per hari untuk orang ini ---------- */
 
   const personDay = new Map();
 
@@ -1148,10 +1001,10 @@ export async function fetchFieldDailyDetail(
     if (!personDay.has(date)) {
       personDay.set(date, {
         date,
-        overtime: isNonWorkingDay(date, holidaySet),
+        overtime: isWeekend(date),
         jobs: 0,
         visual_km: 0,
-        marking_length: 0,
+        marking_pairs: 0,
         length: 0,
         segments: new Set(),
       });
@@ -1161,7 +1014,7 @@ export async function fetchFieldDailyDetail(
 
     day.jobs += item.jobs;
     day.visual_km += item.visual_km;
-    day.marking_length += item.marking_length;
+    day.marking_pairs += meterToMarkingPairs(item.marking_length);
     day.length += item.length;
     item.segments.forEach((s) => day.segments.add(s));
   });
@@ -1179,14 +1032,10 @@ export async function fetchFieldDailyDetail(
 
       balance = round2(balance + earned - used);
 
-      const markingPairs = meterToMarkingPairs(
-        day.marking_length,
-      );
-
       const points =
         effectiveJobs * POINT_PER_JOB +
         day.visual_km * VISUAL_POINT_PER_KM +
-        markingPairs +
+        day.marking_pairs +
         (day.overtime ? OVERTIME_BONUS_POINTS : 0);
 
       return {
@@ -1196,7 +1045,7 @@ export async function fetchFieldDailyDetail(
         length: round2(day.length),
         jobs: day.jobs,
         visual_km: day.visual_km,
-        marking_pairs: markingPairs,
+        marking_pairs: day.marking_pairs,
         savings_earned: earned,
         savings_used: used,
         points: round2(points),
@@ -1207,7 +1056,7 @@ export async function fetchFieldDailyDetail(
 
   const days = allDays.filter((d) => d.date.startsWith(month));
 
-  /* ---------- 6. Pengurangan poin (kendala lapangan) ---------- */
+  /* ---------- 5. Pengurangan poin (kendala lapangan) ---------- */
 
   const penalties = [];
   let obstacleError = "";
@@ -1225,7 +1074,8 @@ export async function fetchFieldDailyDetail(
           .from("daily_report_office")
           .select("no_batch, spk_number, work_order, field_obstacle")
           .eq("field_obstacle", true)
-          .in("spk_number", Array.from(spkSet)),
+          .in("spk_number", Array.from(spkSet))
+          .order("daily_admin_id", { ascending: true }),
       );
 
       const { data: employeeRows, error: employeeError } =

@@ -96,7 +96,7 @@ export default function Login() {
       const employee = await fetchEmployeeData(noBatch);
 
       if (!employee || !employee.email) {
-        throw new Error("No. Batch tidak ditemukan atau belum memiliki email terdaftar.");
+        throw new Error("NIP tidak ditemukan atau belum memiliki email terdaftar.");
       }
 
       // 2. Login ke Supabase Auth menggunakan email yang didapat dari database
@@ -131,7 +131,7 @@ export default function Login() {
       navigate(target, { replace: true });
     } catch (err) {
       console.error(err);
-      setErrorMessage(err.message || "Login gagal. Periksa No. Batch dan password kamu.");
+      setErrorMessage(err.message || "Login gagal. Periksa NIP dan password kamu.");
     } finally {
       setLoading(false);
     }
@@ -155,7 +155,7 @@ export default function Login() {
     try {
       const employee = await fetchEmployeeData(noBatch);
       if (!employee || !employee.email) {
-        throw new Error("No. Batch tidak ditemukan atau belum memiliki email terdaftar.");
+        throw new Error("NIP tidak ditemukan atau belum memiliki email terdaftar.");
       }
 
       const { error: signInError } = await supabase.auth.signInWithPassword({
@@ -164,7 +164,7 @@ export default function Login() {
       });
 
       if (signInError) {
-        throw new Error("No. Batch atau password lama salah.");
+        throw new Error("NIP atau password lama salah.");
       }
 
       const {
@@ -237,7 +237,7 @@ export default function Login() {
                         >
                           <div className="row gy-4">
                             <div className="col-12">
-                              <label className="form-label">No. Batch</label>
+                              <label className="form-label">NIP</label>
                               <input
                                 type="text"
                                 name="no_batch"
