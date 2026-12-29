@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { supabase } from '../../lib/supabase';
+import { verifyDailyLocation } from '../../lib/dailyLocation';
 import {
     meterToVisualKm,
     meterToMarkingPairs,
@@ -537,7 +538,9 @@ function FieldDailyReport() {
         setSaving(true);
 
         try {
+            const location = await verifyDailyLocation();
             const { error } = await supabase.from('field_daily_reports').insert({
+                ...location,
                 report_date: form.reportDate,
                 batch_pmcow: lead.no_batch,
                 crew_code: form.crewCode || null,
@@ -674,6 +677,7 @@ function FieldDailyReport() {
         setSaving(true);
 
         try {
+            const location = await verifyDailyLocation();
             const nameMap = Object.fromEntries(
                 crewOptions.map((e) => [e.no_batch, e.employee_name]),
             );
@@ -751,6 +755,7 @@ function FieldDailyReport() {
                     const info = manual ? manualSegment : findSegment(s.workOrder);
 
                     return {
+                        ...location,
                         report_date: form.reportDate,
                         batch_pmcow: lead.no_batch,
                         crew_code: form.crewCode || null,

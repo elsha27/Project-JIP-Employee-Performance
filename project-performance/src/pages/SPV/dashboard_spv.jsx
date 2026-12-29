@@ -9,6 +9,7 @@ import SpvDashboardView from "./SpvDashboardView";
 import SpvDailyPanel from "./SpvDailyPanel";
 import SpvSpkSegment from "./SpvSpkSegment";
 import SpvKaryawan from "./SpvKaryawan";
+import SpvDailyLocationSettings from "./SpvDailyLocationSettings";
 
 // IMPORT PERHITUNGAN PERFORMANCE
 import {
@@ -21,6 +22,7 @@ const MENU = [
   { key: "daily", label: "Daftar Daily", icon: "bi-journal-text" },
   { key: "spk", label: "Daftar SPK & Segment", icon: "bi-diagram-3" },
   { key: "karyawan", label: "Daftar Data Karyawan", icon: "bi-people" },
+  { key: "lokasi-daily", label: "Lokasi Daily", icon: "bi-geo-alt" },
 ];
 
 const initialMenu = () => {
@@ -344,6 +346,8 @@ console.log("SPK dari Supabase:", spk.data, spk.error);
                     onChanged={refresh}
                   />
                 )}
+
+                {menu === "lokasi-daily" && <SpvDailyLocationSettings />}
               </>
             )}
           </section>

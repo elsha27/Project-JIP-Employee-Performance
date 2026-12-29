@@ -5,6 +5,7 @@ import Footer from "../../components/footer";
 import { supabase } from "../../lib/supabase";
 import { calculateAndSaveAdminPerformance } from "../../lib/adminPerformanceCalculation";
 import { calculateAndSaveDrafterPerformance } from "../../lib/drafterPerformanceCalculation";
+import { verifyDailyLocation } from "../../lib/dailyLocation";
 import "../../../public/assets/css/main.css";
 
 
@@ -647,6 +648,13 @@ function FormDailyOffice() {
           }
         }
         if (isMarkingSleeve(b.spkId, s.segmentId)) continue; // Admin marking sleeve: tanpa joint
+        // joint wajib diisi pada setiap segment yang dikerjakan
+        if (s.jointDari === "" || s.jointSampai === "") {
+          return "Isi joint awal dan joint akhir pada setiap segment.";
+        }
+        if (Number(s.jointDari) < 1 || Number(s.jointSampai) < 1) {
+          return "Joint awal dan joint akhir minimal 1.";
+        }
         if (
           s.jointDari &&
           s.jointSampai &&
@@ -682,9 +690,20 @@ function FormDailyOffice() {
       return;
     }
 
+    setSaving(true);
+    let location;
+    try {
+      location = await verifyDailyLocation();
+    } catch (locationError) {
+      setSaving(false);
+      setError(locationError.message);
+      return;
+    }
+
     // Satu baris database per segment (hanya dari blok yang SPK-nya dipilih)
     const rowsPekerjaan = activeBlocks.flatMap((b) =>
       b.segments.map((s) => ({
+        ...location,
         no_batch: employeeNoBatch,
         report_role: reportRole,
         report_date: header.tanggal,
@@ -717,6 +736,7 @@ function FormDailyOffice() {
     const rowsKegiatan = [kegiatanLain.trim()]
       .filter(Boolean)
       .map((keterangan) => ({
+        ...location,
         no_batch: employeeNoBatch,
         report_role: reportRole,
         report_date: header.tanggal,
@@ -734,7 +754,6 @@ function FormDailyOffice() {
         field_obstacle_note: null,
       }));
 
-    setSaving(true);
     try {
       // 1. Simpan laporan daily admin
       const { error: insertError } = await supabase
@@ -1167,10 +1186,14 @@ function FormDailyOffice() {
                             </label>
 
                             <label className="df-field">
-                              <span>Joint awal</span>
+                              <span>
+                                Joint awal{" "}
+                                {spkChosen && <span className="df-req">*</span>}
+                              </span>
                               <input
                                 type="number"
                                 name="jointDari"
+                                required={spkChosen}
                                 placeholder="Joint awal"
                                 min="1"
                                 max={fieldMax || undefined}
@@ -1181,10 +1204,14 @@ function FormDailyOffice() {
                             </label>
 
                             <label className="df-field">
-                              <span>Joint akhir</span>
+                              <span>
+                                Joint akhir{" "}
+                                {spkChosen && <span className="df-req">*</span>}
+                              </span>
                               <input
                                 type="number"
                                 name="jointSampai"
+                                required={spkChosen}
                                 placeholder="Joint akhir"
                                 min="1"
                                 max={fieldMax || undefined}
@@ -1222,6 +1249,7 @@ function FormDailyOffice() {
                                     placeholder="Jumlah spot"
                                     value={seg.jumlahSpot}
                                     onChange={(e) => setJumlahSpot(i, j, e.target.value)}
+                                    required
                                     disabled={!spkChosen}
                                   />
                                   {reportRole === "ADMIN" && (
@@ -1239,6 +1267,7 @@ function FormDailyOffice() {
                                       type="text"
                                       placeholder={`Nama / nomor spot ${k + 1}`}
                                       value={spotName}
+                                      required
                                       onChange={(e) => setSpotName(i, j, k, e.target.value)}
                                     />
                                   </label>

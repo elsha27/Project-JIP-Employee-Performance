@@ -11,6 +11,7 @@ import ReviewerPage from "./pages/ReviewerPage";
 import PositionRoute from "./components/PositionRoute";
 import DaftarDaily from "./pages/DaftarDaily";
 import FieldDailyReportImport from "./pages/Field/FieldDailyReportImport";
+import DailyLocationRoute from "./components/DailyLocationRoute";
 
 function App() {
   return (
@@ -28,7 +29,9 @@ function App() {
           path="/DaftarDaily"
           element={
             <PositionRoute allowPositions={["ADMIN", "PMCOW", "DRAFTER"]}>
-              <DaftarDaily />
+              <DailyLocationRoute>
+                <DaftarDaily />
+              </DailyLocationRoute>
             </PositionRoute>
           }
         />
@@ -36,7 +39,9 @@ function App() {
           path="/formDailyOffice"
           element={
             <PositionRoute allowPositions={["ADMIN", "DRAFTER"]}>
-              <FormDailyOffice />
+              <DailyLocationRoute>
+                <FormDailyOffice />
+              </DailyLocationRoute>
             </PositionRoute>
           }
         />
@@ -44,7 +49,9 @@ function App() {
           path="/formDailyTeknisi"
           element={
             <PositionRoute allowPositions={["PMCOW"]}>
-              <FormDailyReport />
+              <DailyLocationRoute>
+                <FormDailyReport />
+              </DailyLocationRoute>
             </PositionRoute>
           }
         />
