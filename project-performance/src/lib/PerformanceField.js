@@ -1077,7 +1077,9 @@ export async function fetchFieldDailyDetail(
       const obstacles = await fetchAllRows(() =>
         supabase
           .from("daily_report_office")
-          .select("no_batch, spk_number, work_order, field_obstacle")
+          .select(
+            "no_batch, spk_number, work_order, field_obstacle, field_obstacle_note",
+          )
           .eq("field_obstacle", true)
           .in("spk_number", Array.from(spkSet))
           .order("daily_admin_id", { ascending: true }),
@@ -1142,6 +1144,7 @@ export async function fetchFieldDailyDetail(
           spk_number: spk,
           work_order: workOrder,
           admin_batch: admin,
+          note: obstacle.field_obstacle_note,
           points: FIELD_OBSTACLE_PENALTY,
         });
       });

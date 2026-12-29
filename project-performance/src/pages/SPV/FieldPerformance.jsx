@@ -291,7 +291,7 @@ function MonthDetail({ r, workingDays }) {
                     <th>SPK</th>
                     <th>Segment</th>
                     <th>Dilaporkan admin</th>
-                    <th>Catatan revisi admin</th>
+                    <th>Catatan admin</th>
                     <th>Pengurangan</th>
                   </tr>
                 </thead>
