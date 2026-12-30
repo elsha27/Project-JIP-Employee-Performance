@@ -77,8 +77,8 @@ Deno.serve(async (request: Request) => {
   const noBatch = String(body.no_batch ?? "").trim();
   const password = typeof body.password === "string" ? body.password : "";
 
-  if (!noBatch || password.length < 8) {
-    return jsonResponse(400, { error: "Nomor batch wajib diisi dan password harus minimal 8 karakter." });
+  if (!noBatch || password.length < 6) {
+    return jsonResponse(400, { error: "Nomor batch wajib diisi dan password harus minimal 6 karakter." });
   }
 
   const { data: employee, error: employeeError } = await adminClient

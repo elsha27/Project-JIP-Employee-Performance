@@ -379,8 +379,8 @@ export function EditKaryawan({ employee, employees = [], onSuccess, onCancel }) 
     e.preventDefault();
     setError("");
 
-    if (form.new_password && form.new_password.length < 8) {
-      setError("Password baru harus terdiri dari minimal 8 karakter.");
+    if (form.new_password && form.new_password.length < 6) {
+      setError("Password baru harus terdiri dari minimal 6 karakter.");
       return;
     }
     setLoading(true);
@@ -502,7 +502,7 @@ export function EditKaryawan({ employee, employees = [], onSuccess, onCancel }) 
                 type="password"
                 className="form-control mb-2"
                 autoComplete="new-password"
-                minLength={8}
+                minLength={6}
                 value={form.new_password}
                 onChange={(e) => patch({ new_password: e.target.value })}
               />
