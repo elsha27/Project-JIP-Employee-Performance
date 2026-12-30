@@ -1,10 +1,22 @@
 import { useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { verifyDailyLocation } from "../lib/dailyLocation";
+import { supabase } from "../lib/supabase";
 
 function DailyLocationRoute({ children }) {
-  const [attempt, setAttempt] = useState(0);
+  const navigate = useNavigate();
   const [status, setStatus] = useState("loading");
   const [message, setMessage] = useState("");
+
+  const handleLogout = async () => {
+    const { error } = await supabase.auth.signOut();
+    if (error) {
+      setMessage(`Gagal keluar: ${error.message}`);
+      return;
+    }
+
+    navigate("/login", { replace: true });
+  };
 
   useEffect(() => {
     let active = true;
@@ -29,7 +41,7 @@ function DailyLocationRoute({ children }) {
     return () => {
       active = false;
     };
-  }, [attempt]);
+  }, []);
 
   if (status === "loading") {
     return <p role="status">Memeriksa lokasi perangkat...</p>;
@@ -44,9 +56,9 @@ function DailyLocationRoute({ children }) {
           <button
             type="button"
             className="btn btn-primary"
-            onClick={() => setAttempt((current) => current + 1)}
+            onClick={handleLogout}
           >
-            Coba lagi
+            Log out
           </button>
         </div>
       </main>
