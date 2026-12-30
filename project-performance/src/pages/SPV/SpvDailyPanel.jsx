@@ -42,10 +42,12 @@ const groupDailyRows = (rows, role) => {
           clock_out: r.clock_out,
           created_at: r.created_at,
           items: [],
+          records: [],
           others: [],
         });
       }
       const g = groups.get(key);
+      g.records.push(r);
       if (r.created_at && (!g.created_at || r.created_at > g.created_at)) g.created_at = r.created_at;
       if (r.work_order != null || r.spk_number != null) g.items.push(r);
       if (r.notes_other_activities) g.others.push(r.notes_other_activities);
@@ -74,7 +76,7 @@ const dailySearchText = (group, segmentMap) =>
     .filter((v) => v != null && v !== "")
     .join(" | ");
 
-const dailyColumns = (batchMap) => [
+const dailyColumns = (batchMap, onEdit) => [
   {
     key: "employee_name",
     label: "Nama karyawan",
@@ -111,6 +113,23 @@ const dailyColumns = (batchMap) => [
     get: (r) => toLocalDate(r.created_at),
     render: (r) => fmtDateTime(r.created_at),
   },
+  {
+    key: "aksi",
+    label: "Aksi",
+    type: "text",
+    filter: false,
+    sortable: false,
+    get: () => "",
+    render: (r) => (
+      <button
+        type="button"
+        className="sp-btn sp-btn-outline sp-btn-sm"
+        onClick={() => onEdit(r)}
+      >
+        <i className="bi bi-pencil" /> Edit
+      </button>
+    ),
+  },
 ];
 
 const detailStyles = {
@@ -120,7 +139,7 @@ const detailStyles = {
   spots: { marginTop: 4, color: "#475569" },
 };
 
-const renderDailyDetail = (group, segmentMap) => {
+const renderDailyDetail = (group, segmentMap, onEdit) => {
   const segmentLabel = (item) => segmentLabelOf(item, segmentMap);
   const dash = (v) => (v === "" || v == null ? "-" : v);
 
@@ -132,7 +151,7 @@ const renderDailyDetail = (group, segmentMap) => {
         <table style={detailStyles.table}>
           <thead>
             <tr>
-              {["No. SPK", "Segment", "Joint awal", "Joint akhir", "Status", "Progress (%)", "Catatan"].map((h) => (
+              {["No. SPK", "Segment", "Joint awal", "Joint akhir", "Status", "Progress (%)", "Catatan", "Aksi"].map((h) => (
                 <th key={h} style={detailStyles.cell}>
                   {h}
                 </th>
@@ -162,6 +181,15 @@ const renderDailyDetail = (group, segmentMap) => {
                   <td style={detailStyles.cell}>{dash(item.status_report)}</td>
                   <td style={detailStyles.cell}>{dash(item.progress)}</td>
                   <td style={detailStyles.cell}>{dash(item.notes_report)}</td>
+                  <td style={detailStyles.cell}>
+                    <button
+                      type="button"
+                      className="sp-btn sp-btn-outline sp-btn-sm"
+                      onClick={() => onEdit(item, "office")}
+                    >
+                      <i className="bi bi-pencil" /> Edit
+                    </button>
+                  </td>
                 </tr>
               );
             })}
@@ -281,7 +309,7 @@ const fieldGroupColumns = (batchMap) => [
   },
 ];
 
-const renderFieldDetail = (group, segmentMap) => {
+const renderFieldDetail = (group, segmentMap, onEdit) => {
   const dash = (v) => (v === "" || v == null ? "-" : v);
 
   const crewCodes = [
@@ -300,7 +328,7 @@ const renderFieldDetail = (group, segmentMap) => {
       <table style={detailStyles.table}>
         <thead>
           <tr>
-            {["No. SPK", "Segment", "Joint awal", "Joint akhir", "Status", "Catatan"].map((h) => (
+            {["No. SPK", "Segment", "Joint awal", "Joint akhir", "Status", "Catatan", "Aksi"].map((h) => (
               <th key={h} style={detailStyles.cell}>
                 {h}
               </th>
@@ -319,6 +347,15 @@ const renderFieldDetail = (group, segmentMap) => {
               <td style={detailStyles.cell}>{dash(r.end_joint)}</td>
               <td style={detailStyles.cell}>{dash(r.status)}</td>
               <td style={detailStyles.cell}>{dash(r.notes)}</td>
+              <td style={detailStyles.cell}>
+                <button
+                  type="button"
+                  className="sp-btn sp-btn-outline sp-btn-sm"
+                  onClick={() => onEdit(r, "field")}
+                >
+                  <i className="bi bi-pencil" /> Edit
+                </button>
+              </td>
             </tr>
           ))}
         </tbody>
@@ -422,11 +459,291 @@ const styles = {
   },
 };
 
+const dailyItemFields = {
+  office: [
+    { key: "spk_number", label: "No. SPK", type: "number" },
+    { key: "work_order", label: "Work order", type: "number" },
+    { key: "start_joint", label: "Joint awal", type: "number" },
+    { key: "end_joint", label: "Joint akhir", type: "number" },
+    { key: "status_report", label: "Status", type: "select", options: ["Finish", "Continue"] },
+    { key: "progress", label: "Progress (%)", type: "number", min: 0, max: 100 },
+    { key: "spot_names", label: "Spot (satu per baris)", type: "list" },
+    { key: "notes_report", label: "Catatan", type: "textarea" },
+  ],
+  field: [
+    { key: "work_type", label: "Jenis pekerjaan", type: "text" },
+    { key: "spk_no", label: "No. SPK", type: "number" },
+    { key: "work_order", label: "Work order", type: "number" },
+    { key: "area", label: "Area", type: "text" },
+    { key: "permit_no", label: "No. permit", type: "text" },
+    { key: "start_joint", label: "Joint awal", type: "number" },
+    { key: "end_joint", label: "Joint akhir", type: "number" },
+    { key: "total_length", label: "Total panjang", type: "number", min: 0, step: "any" },
+    { key: "job", label: "Job", type: "number", min: 0 },
+    { key: "work_start", label: "Jam mulai", type: "time" },
+    { key: "work_end", label: "Jam selesai", type: "time" },
+    { key: "status", label: "Status", type: "select", options: ["Finish", "Continue"] },
+    { key: "notes", label: "Catatan", type: "textarea" },
+  ],
+};
+
+function DailyGroupEditModal({ group, employees, isField, onClose, onSaved }) {
+  const rows = isField ? group.items : group.records;
+  const primaryKey = isField ? "id" : "daily_admin_id";
+  const employeeKey = isField ? "batch_pmcow" : "no_batch";
+  const role = isField
+    ? "PMCOW"
+    : String(group.records[0]?.report_role ?? "ADMIN").toUpperCase();
+  const currentBatch = group[employeeKey];
+  const currentPosition = (employee) => String(employee.employee_position ?? "").toUpperCase();
+  const eligible = employees.filter((employee) => {
+    const position = currentPosition(employee);
+    if (role === "PMCOW") return position === "PMCOW";
+    if (role === "DRAFTER") return position === "DRAFTER" || employee.is_drafter === true;
+    return position === "ADMIN" || employee.is_admin === true;
+  });
+  if (!eligible.some((employee) => employee.no_batch === currentBatch)) {
+    const currentEmployee = employees.find((employee) => employee.no_batch === currentBatch);
+    if (currentEmployee) eligible.push(currentEmployee);
+  }
+
+  const [form, setForm] = useState({
+    employee: currentBatch ?? "",
+    report_date: String(group.report_date ?? "").slice(0, 10),
+    clock_in: hhmm(group.clock_in),
+    clock_out: hhmm(group.clock_out),
+  });
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  const submit = async (event) => {
+    event.preventDefault();
+    setError("");
+    if (!rows.length) {
+      setError("Data daily ini tidak memiliki baris yang bisa diperbarui.");
+      return;
+    }
+    if (form.clock_in && form.clock_out && form.clock_out <= form.clock_in) {
+      setError("Jam pulang harus lebih akhir dari jam datang.");
+      return;
+    }
+
+    setSaving(true);
+    try {
+      const { data, error: updateError } = await supabase
+        .from(isField ? "field_daily_reports" : "daily_report_office")
+        .update({
+          [employeeKey]: form.employee,
+          report_date: form.report_date,
+          ...(isField
+            ? {}
+            : { clock_in: form.clock_in || null, clock_out: form.clock_out || null }),
+        })
+        .in(primaryKey, rows.map((row) => row[primaryKey]))
+        .select(primaryKey);
+
+      if (updateError) throw updateError;
+      if (!data || data.length !== rows.length) {
+        throw new Error("Sebagian data daily tidak berubah. Periksa policy UPDATE pada tabel terkait.");
+      }
+      onSaved();
+    } catch (saveError) {
+      setError(saveError?.message || "Gagal menyimpan perubahan daily.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div style={styles.backdrop}>
+      <form className="card shadow-sm p-4" style={{ width: "100%", maxWidth: 620 }} onSubmit={submit}>
+        <h2 className="h5 mb-3">Edit Daily</h2>
+        {error && <div className="alert alert-danger" role="alert">{error}</div>}
+        <label className="form-label" htmlFor="daily-edit-employee">Karyawan</label>
+        <select
+          id="daily-edit-employee"
+          className="form-select mb-3"
+          value={form.employee}
+          onChange={(event) => setForm((current) => ({ ...current, employee: event.target.value }))}
+          required
+        >
+          <option value="">Pilih karyawan</option>
+          {eligible.map((employee) => (
+            <option key={employee.no_batch} value={employee.no_batch}>
+              {employee.employee_name} ({employee.no_batch})
+            </option>
+          ))}
+        </select>
+
+        <label className="form-label" htmlFor="daily-edit-date">Tanggal</label>
+        <input
+          id="daily-edit-date"
+          type="date"
+          className="form-control mb-3"
+          value={form.report_date}
+          onChange={(event) => setForm((current) => ({ ...current, report_date: event.target.value }))}
+          required
+        />
+        {!isField && (
+          <div className="row">
+            <div className="col-md-6 mb-3">
+              <label className="form-label" htmlFor="daily-edit-clock-in">Jam datang</label>
+              <input
+                id="daily-edit-clock-in"
+                type="time"
+                className="form-control"
+                value={form.clock_in}
+                onChange={(event) => setForm((current) => ({ ...current, clock_in: event.target.value }))}
+              />
+            </div>
+            <div className="col-md-6 mb-3">
+              <label className="form-label" htmlFor="daily-edit-clock-out">Jam pulang</label>
+              <input
+                id="daily-edit-clock-out"
+                type="time"
+                className="form-control"
+                value={form.clock_out}
+                onChange={(event) => setForm((current) => ({ ...current, clock_out: event.target.value }))}
+              />
+            </div>
+          </div>
+        )}
+        {isField && (
+          <p className="text-muted mb-3">
+            Data kehadiran dan rincian jam kerja dapat diedit dari tombol Edit di detail daily.
+          </p>
+        )}
+        <div className="d-flex justify-content-end gap-2">
+          <button type="button" className="btn btn-secondary" onClick={onClose} disabled={saving}>Batal</button>
+          <button type="submit" className="btn btn-primary" disabled={saving}>
+            {saving ? "Menyimpan..." : "Simpan perubahan"}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
+function DailyItemEditModal({ item, kind, onClose, onSaved }) {
+  const fields = dailyItemFields[kind];
+  const primaryKey = kind === "field" ? "id" : "daily_admin_id";
+  const [form, setForm] = useState(() =>
+    Object.fromEntries(
+      fields.map(({ key, type }) => [
+        key,
+        type === "list"
+          ? (Array.isArray(item[key]) ? item[key] : []).join("\n")
+          : type === "time"
+            ? hhmm(item[key])
+            : item[key] ?? "",
+      ]),
+    ),
+  );
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  const submit = async (event) => {
+    event.preventDefault();
+    setError("");
+    const payload = Object.fromEntries(
+      fields.map(({ key, type }) => {
+        const value = form[key];
+        if (type === "number") return [key, value === "" ? null : Number(value)];
+        if (type === "list") {
+          return [key, value.split(/\r?\n|,/).map((part) => part.trim()).filter(Boolean)];
+        }
+        return [key, String(value).trim() || null];
+      }),
+    );
+    if (
+      (kind === "office" && payload.progress != null && (payload.progress < 0 || payload.progress > 100)) ||
+      (kind === "field" && payload.total_length != null && payload.total_length < 0)
+    ) {
+      setError("Periksa kembali nilai progress atau panjang pekerjaan.");
+      return;
+    }
+
+    setSaving(true);
+    try {
+      const { data, error: updateError } = await supabase
+        .from(kind === "field" ? "field_daily_reports" : "daily_report_office")
+        .update(payload)
+        .eq(primaryKey, item[primaryKey])
+        .select(primaryKey);
+
+      if (updateError) throw updateError;
+      if (!data || data.length === 0) {
+        throw new Error("Data tidak berubah. Periksa policy UPDATE pada tabel terkait.");
+      }
+      onSaved();
+    } catch (saveError) {
+      setError(saveError?.message || "Gagal menyimpan rincian daily.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div style={styles.backdrop}>
+      <form className="card shadow-sm p-4" style={{ width: "100%", maxWidth: 720, maxHeight: "90vh", overflowY: "auto" }} onSubmit={submit}>
+        <h2 className="h5 mb-3">Edit Rincian Daily</h2>
+        {error && <div className="alert alert-danger" role="alert">{error}</div>}
+        <div className="row">
+          {fields.map((field) => (
+            <div className={field.type === "textarea" ? "col-12 mb-3" : "col-md-6 mb-3"} key={field.key}>
+              <label className="form-label" htmlFor={`daily-item-${field.key}`}>{field.label}</label>
+              {field.type === "textarea" || field.type === "list" ? (
+                <textarea
+                  id={`daily-item-${field.key}`}
+                  className="form-control"
+                  rows={field.type === "list" ? 3 : 2}
+                  value={form[field.key]}
+                  onChange={(event) => setForm((current) => ({ ...current, [field.key]: event.target.value }))}
+                />
+              ) : field.type === "select" ? (
+                <select
+                  id={`daily-item-${field.key}`}
+                  className="form-select"
+                  value={form[field.key]}
+                  onChange={(event) => setForm((current) => ({ ...current, [field.key]: event.target.value }))}
+                >
+                  <option value="">-</option>
+                  {[...new Set([form[field.key], ...field.options].filter(Boolean))].map((option) => (
+                    <option key={option} value={option}>{option}</option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  id={`daily-item-${field.key}`}
+                  type={field.type}
+                  min={field.min}
+                  max={field.max}
+                  step={field.step}
+                  className="form-control"
+                  value={form[field.key]}
+                  onChange={(event) => setForm((current) => ({ ...current, [field.key]: event.target.value }))}
+                />
+              )}
+            </div>
+          ))}
+        </div>
+        <div className="d-flex justify-content-end gap-2">
+          <button type="button" className="btn btn-secondary" onClick={onClose} disabled={saving}>Batal</button>
+          <button type="submit" className="btn btn-primary" disabled={saving}>
+            {saving ? "Menyimpan..." : "Simpan perubahan"}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
 export default function SpvDailyPanel({
   adminRows = [],
   fieldRows = [],
   employees = [],
   segments = [],
+  onChanged,
 }) {
   const [tab, setTab] = useState("admin");
   const [dailyRows, setDailyRows] = useState([]);
@@ -439,6 +756,9 @@ export default function SpvDailyPanel({
   const [selectedMonth, setSelectedMonth] = useState("all");
   const [downloadError, setDownloadError] = useState("");
   const [downloading, setDownloading] = useState(false);
+  const [editingGroup, setEditingGroup] = useState(null);
+  const [editingItem, setEditingItem] = useState(null);
+  const [reloadKey, setReloadKey] = useState(0);
 
   const isLapangan = tab === "lapangan";
 
@@ -471,7 +791,14 @@ export default function SpvDailyPanel({
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [reloadKey]);
+
+  const afterEdit = () => {
+    setEditingGroup(null);
+    setEditingItem(null);
+    setReloadKey((key) => key + 1);
+    onChanged?.();
+  };
 
   const tutupModal = () => {
     setModalImport(false);
@@ -506,7 +833,7 @@ export default function SpvDailyPanel({
   const adminGroups = useMemo(() => groupDailyRows(officeSource, "ADMIN"), [officeSource]);
   const drafterGroups = useMemo(() => groupDailyRows(officeSource, "DRAFTER"), [officeSource]);
 
-  const dailyCols = useMemo(() => dailyColumns(batchMap), [batchMap]);
+  const dailyCols = useMemo(() => dailyColumns(batchMap, setEditingGroup), [batchMap]);
 
   const fieldGroups = useMemo(() => groupFieldRows(fieldSource), [fieldSource]);
 
@@ -715,7 +1042,7 @@ return (
             columns={dailyCols}
             rows={monthFilteredGroups}
             rowKey={(r) => r.key}
-            renderDetail={(r) => renderDailyDetail(r, segmentMap)}
+            renderDetail={(r) => renderDailyDetail(r, segmentMap, (item, kind) => setEditingItem({ item, kind }))}
             searchGet={(r) => dailySearchText(r, segmentMap)}
             searchPlaceholder="Cari No. SPK / segment..."
             emptyText="Belum ada daily admin yang diinput."
@@ -727,7 +1054,7 @@ return (
             columns={dailyCols}
             rows={monthFilteredGroups}
             rowKey={(r) => r.key}
-            renderDetail={(r) => renderDailyDetail(r, segmentMap)}
+            renderDetail={(r) => renderDailyDetail(r, segmentMap, (item, kind) => setEditingItem({ item, kind }))}
             searchGet={(r) => dailySearchText(r, segmentMap)}
             searchPlaceholder="Cari No. SPK / segment..."
             emptyText="Belum ada daily drafter yang diinput."
@@ -739,7 +1066,7 @@ return (
             columns={fieldCols}
             rows={monthFilteredGroups}
             rowKey={(r) => r.key}
-            renderDetail={(r) => renderFieldDetail(r, segmentMap)}
+            renderDetail={(r) => renderFieldDetail(r, segmentMap, (item, kind) => setEditingItem({ item, kind }))}
             searchGet={(r) => fieldSearchText(r, segmentMap)}
             searchPlaceholder="Cari No. SPK / segment / crew..."
             emptyText="Belum ada daily lapangan yang diinput."
@@ -756,6 +1083,23 @@ return (
             />
           </div>
         </div>
+      )}
+      {editingGroup && (
+        <DailyGroupEditModal
+          group={editingGroup}
+          employees={employees}
+          isField={tab === "lapangan"}
+          onClose={() => setEditingGroup(null)}
+          onSaved={afterEdit}
+        />
+      )}
+      {editingItem && (
+        <DailyItemEditModal
+          item={editingItem.item}
+          kind={editingItem.kind}
+          onClose={() => setEditingItem(null)}
+          onSaved={afterEdit}
+        />
       )}
     </>
   );

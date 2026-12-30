@@ -332,13 +332,14 @@ export default function TambahKaryawan({ employees = [], onSuccess, onCancel }) 
 
 /* =====================================================================
    EDIT KARYAWAN (per baris)
-   No. batch & email tidak bisa diubah (terkait akun login).
+   No. batch tidak bisa diubah (terkait relasi data); email disinkronkan dengan akun login.
    props: employee (baris yang diedit), employees, onSuccess, onCancel
    ===================================================================== */
 export function EditKaryawan({ employee, employees = [], onSuccess, onCancel }) {
   const currentPos = posOf(employee);
   const [form, setForm] = useState({
     employee_name: employee.employee_name ?? "",
+    email: employee.email ?? "",
     employee_position: POSITIONS.includes(currentPos) ? currentPos : employee.employee_position ?? "",
     admin_batch: employee.admin_batch ?? "",
     drafter_batch: employee.drafter_batch ?? "",
@@ -399,6 +400,27 @@ export function EditKaryawan({ employee, employees = [], onSuccess, onCancel }) 
         throw new Error("Perubahan tidak tersimpan. Periksa policy UPDATE pada tabel employees.");
       }
 
+      const nextEmail = form.email.trim().toLowerCase();
+      const currentEmail = String(employee.email ?? "").trim().toLowerCase();
+      if (nextEmail !== currentEmail) {
+        const { data: emailData, error: emailError } = await supabase.functions.invoke(
+          "update-employee-email",
+          { body: { no_batch: employee.no_batch, email: nextEmail } },
+        );
+
+        if (emailError) {
+          let message = emailError.message;
+          if (emailError.context instanceof Response) {
+            const responseBody = await emailError.context.clone().json().catch(() => null);
+            message = responseBody?.error || message;
+          }
+          throw new Error(`Data profil tersimpan, tetapi email belum diperbarui: ${message}`);
+        }
+        if (!emailData?.success) {
+          throw new Error("Data profil tersimpan, tetapi fungsi pembaruan email tidak mengonfirmasi keberhasilan.");
+        }
+      }
+
       if (onSuccess) onSuccess();
     } catch (err) {
       console.error("Detail Error:", err);
@@ -432,8 +454,15 @@ export function EditKaryawan({ employee, employees = [], onSuccess, onCancel }) 
         </div>
 
         <div className="mb-3">
-          <label className="form-label">Email</label>
-          <input type="text" className="form-control" value={employee.email ?? "-"} disabled />
+          <label className="form-label">Email <span className="text-danger">*</span></label>
+          <input
+            type="email"
+            className="form-control"
+            value={form.email}
+            onChange={(e) => patch({ email: e.target.value })}
+            required
+          />
+          <small className="text-muted">Email ini juga menjadi email login karyawan.</small>
         </div>
 
         <div className="mb-3">

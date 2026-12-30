@@ -13,3 +13,18 @@ Admin, Drafter, and Lapangan users must grant browser/device location access
 and be inside the configured radius to open a daily page or submit a daily
 report. Each new office and field report stores the submitted coordinates,
 distance from the office, and reported GPS accuracy.
+
+## Updating employee email
+
+Deploy the `update-employee-email` Edge Function before using the email field
+in **Dashboard SPV → Daftar Data Karyawan**:
+
+```sh
+supabase functions deploy update-employee-email
+```
+
+The function accepts requests only from an authenticated, active supervisor.
+It updates both the employee record and the linked Supabase Auth account.
+The new Auth email is confirmed immediately; the service-role key is read only
+inside the Edge Function and must never be added to frontend environment
+variables.

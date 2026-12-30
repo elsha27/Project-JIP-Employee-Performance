@@ -327,6 +327,7 @@ console.log("SPK dari Supabase:", spk.data, spk.error);
                     segments={data.segments}
                     onAction={onReportAction}
                     actioningId={actioningId}
+                    onChanged={refresh}
                   />
                 )}
 

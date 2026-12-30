@@ -19,6 +19,7 @@ const OTHER_MEASURES = ['Job', 'Panjang', 'Pairs'];
 const blankSegment = () => ({
     workOrder: '',
     segmentName: '',
+    manualSegment: false,
     area: '',
     permitNo: '',
     job: '',
@@ -51,8 +52,9 @@ const jointsOf = (s) =>
 /* ---------------- JENIS PEKERJAAN ---------------- */
 
 const isOther = (b) => b.workType === 'Pekerjaan Lain';
-// On Plot dan Pekerjaan Lain: nama segment diisi manual.
-const isManual = (b) => b.workType === 'On Plot' || isOther(b);
+// Pekerjaan Lain selalu memakai nama manual; On Plot bisa memilih data terdaftar.
+const isManual = (b, segment) =>
+    isOther(b) || (b.workType === 'On Plot' && segment?.manualSegment === true);
 const isVisual = (b) => b.workType === 'Visual';
 // Marking Sleeve dan Pekerjaan Lain (Pairs): dihitung dari panjang menjadi pairs.
 const isMarking = (b) =>
@@ -84,6 +86,7 @@ function SearchableSelect({
     value,
     onChange,
     options,
+    onCreate,
     placeholder = 'Pilih...',
     disabled = false,
     required = false,
@@ -174,7 +177,7 @@ function SearchableSelect({
                         padding: 5,
                     }}
                 >
-                    {filteredOptions.length ? (
+                    {filteredOptions.length > 0 &&
                         filteredOptions.map((option) => (
                             <button
                                 key={String(option.value)}
@@ -201,11 +204,38 @@ function SearchableSelect({
                             >
                                 {option.label}
                             </button>
-                        ))
-                    ) : (
+                        ))}
+                    {filteredOptions.length === 0 && !onCreate && (
                         <div style={{ padding: '10px', color: '#6b7280', fontSize: 13 }}>
                             Tidak ada opsi yang cocok.
                         </div>
+                    )}
+                    {onCreate && (
+                            <button
+                                type="button"
+                                role="option"
+                                onMouseDown={(event) => event.preventDefault()}
+                                onClick={() => {
+                                    onCreate(query.trim());
+                                    setOpen(false);
+                                    setQuery('');
+                                }}
+                                style={{
+                                    display: 'block',
+                                    width: '100%',
+                                    border: 0,
+                                    borderRadius: 7,
+                                    padding: '9px 10px',
+                                    textAlign: 'left',
+                                    background: '#fff',
+                                    color: '#1f2937',
+                                    cursor: 'pointer',
+                                }}
+                            >
+                                {query.trim()
+                                    ? `Tidak menemukan "${query.trim()}"? Tambahkan manual`
+                                    : '+ Tambah segment manual'}
+                            </button>
                     )}
                 </div>
             )}
@@ -620,7 +650,7 @@ function FieldDailyReport() {
         if (
             spkBlocks.some((b) =>
                 b.segments.some((s) =>
-                    isManual(b) ? !s.segmentName.trim() : !s.workOrder,
+                    isManual(b, s) ? !s.segmentName.trim() : !s.workOrder,
                 ),
             )
         ) {
@@ -656,7 +686,7 @@ function FieldDailyReport() {
         const keys = spkBlocks.flatMap((b) =>
             b.segments.map(
                 (s) =>
-                    `${b.spkNo}|${storedWorkType(b)}|${isManual(b) ? s.segmentName.trim().toLowerCase() : s.workOrder}`,
+                    `${b.spkNo}|${storedWorkType(b)}|${isManual(b, s) ? s.segmentName.trim().toLowerCase() : s.workOrder}`,
             ),
         );
 
@@ -684,12 +714,13 @@ function FieldDailyReport() {
 
             const crewNames = form.crew.map((b) => nameMap[b]).filter(Boolean);
 
-            // Segment manual (On Plot & Pekerjaan Lain): cari atau buat otomatis.
+            // Segment manual: gunakan segment terdaftar jika namanya sudah ada.
             const manualMap = {};
             const spkCache = {};
 
             for (const b of spkBlocks) {
-                if (!isManual(b)) continue;
+                const manualSegments = b.segments.filter((s) => isManual(b, s));
+                if (!manualSegments.length) continue;
 
                 if (!spkCache[b.spkNo]) {
                     const { data: existingSegments, error: loadError } =
@@ -702,7 +733,7 @@ function FieldDailyReport() {
                     spkCache[b.spkNo] = existingSegments ?? [];
                 }
 
-                for (const s of b.segments) {
+                for (const s of manualSegments) {
                     const name = s.segmentName.trim();
                     const key = `${b.spkNo}|${name.toLowerCase()}`;
 
@@ -746,7 +777,7 @@ function FieldDailyReport() {
 
             const rows = spkBlocks.flatMap((b) =>
                 b.segments.map((s) => {
-                    const manual = isManual(b);
+                    const manual = isManual(b, s);
 
                     const manualSegment = manual
                         ? manualMap[`${b.spkNo}|${s.segmentName.trim().toLowerCase()}`]
@@ -1199,7 +1230,6 @@ function FieldDailyReport() {
                                               )
                                             : [];
 
-                                        const manual = isManual(block);
                                         const visual = isVisual(block);
                                         const marking = isMarking(block);
                                         const other = isOther(block);
@@ -1328,15 +1358,19 @@ function FieldDailyReport() {
                                                             </small>
                                                         )}
 
-                                                        {manual && (
+                                                        {other && (
                                                             <small>
-                                                                {other
-                                                                    ? 'Pekerjaan Lain'
-                                                                    : 'On Plot'}
-                                                                : pilih SPK, nama segment diisi
-                                                                manual dan otomatis disimpan
+                                                                Pekerjaan Lain: pilih SPK, nama
+                                                                segment diisi manual dan otomatis disimpan
                                                                 sebagai segment baru pada SPK
                                                                 tersebut.
+                                                            </small>
+                                                        )}
+                                                        {block.workType === 'On Plot' && (
+                                                            <small>
+                                                                Cari segment terdaftar terlebih dahulu.
+                                                                Jika tidak ditemukan, pilih opsi tambah
+                                                                manual dari hasil pencarian.
                                                             </small>
                                                         )}
                                                     </label>
@@ -1369,6 +1403,7 @@ function FieldDailyReport() {
                                                 </div>
 
                                                 {block.segments.map((segment, j) => {
+                                                    const manual = isManual(block, segment);
                                                     const info = manual
                                                         ? null
                                                         : findSegment(segment.workOrder);
@@ -1407,22 +1442,39 @@ function FieldDailyReport() {
                                                                 <label className="span-2">
                                                                     {manual
                                                                         ? 'Nama segment (isi manual)'
-                                                                        : 'Kode segment / line number'}{' '}
+                                                                        : block.workType === 'On Plot'
+                                                                            ? 'Cari segment terdaftar'
+                                                                            : 'Kode segment / line number'}{' '}
                                                                     <b>*</b>
                                                                     {manual ? (
-                                                                        <input
-                                                                            value={segment.segmentName}
-                                                                            onChange={(e) =>
-                                                                                updateSegment(
-                                                                                    i,
-                                                                                    j,
-                                                                                    'segmentName',
-                                                                                    e.target.value,
-                                                                                )
-                                                                            }
-                                                                            placeholder="Contoh: Line 12 area tank"
-                                                                            required
-                                                                        />
+                                                                        <>
+                                                                            <input
+                                                                                value={segment.segmentName}
+                                                                                onChange={(e) =>
+                                                                                    updateSegment(
+                                                                                        i,
+                                                                                        j,
+                                                                                        'segmentName',
+                                                                                        e.target.value,
+                                                                                    )
+                                                                                }
+                                                                                placeholder="Contoh: Line 12 area tank"
+                                                                                required
+                                                                            />
+                                                                            {block.workType === 'On Plot' && (
+                                                                                <button
+                                                                                    type="button"
+                                                                                    className="field-button-secondary"
+                                                                                    style={{ ...clickableStyle, marginTop: 6 }}
+                                                                                    onClick={() => {
+                                                                                        updateSegment(i, j, 'manualSegment', false);
+                                                                                        updateSegment(i, j, 'segmentName', '');
+                                                                                    }}
+                                                                                >
+                                                                                    Cari segment terdaftar
+                                                                                </button>
+                                                                            )}
+                                                                        </>
                                                                     ) : (
                                                                         <SearchableSelect
                                                                             value={segment.workOrder}
@@ -1441,6 +1493,15 @@ function FieldDailyReport() {
                                                                             }
                                                                             required
                                                                             disabled={!block.spkNo}
+                                                                            onCreate={
+                                                                                block.workType === 'On Plot'
+                                                                                    ? (name) => {
+                                                                                          updateSegment(i, j, 'manualSegment', true);
+                                                                                          updateSegment(i, j, 'segmentName', name);
+                                                                                          updateSegment(i, j, 'workOrder', '');
+                                                                                      }
+                                                                                    : undefined
+                                                                            }
                                                                             options={segmentOptions.map(
                                                                                 (s) => ({
                                                                                     value: String(
