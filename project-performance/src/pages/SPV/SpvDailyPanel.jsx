@@ -270,7 +270,7 @@ const fieldSearchText = (group, segmentMap) =>
     .filter((v) => v != null && v !== "")
     .join(" | ");
 
-const fieldGroupColumns = (batchMap) => [
+const fieldGroupColumns = (batchMap, onEdit) => [
   {
     key: "employee_name",
     label: "Nama karyawan",
@@ -306,6 +306,23 @@ const fieldGroupColumns = (batchMap) => [
     filter: false,
     get: (r) => toLocalDate(r.created_at),
     render: (r) => fmtDateTime(r.created_at),
+  },
+  {
+    key: "aksi",
+    label: "Aksi",
+    type: "text",
+    filter: false,
+    sortable: false,
+    get: () => "",
+    render: (r) => (
+      <button
+        type="button"
+        className="sp-btn sp-btn-outline sp-btn-sm"
+        onClick={() => onEdit(r)}
+      >
+        <i className="bi bi-pencil" /> Edit
+      </button>
+    ),
   },
 ];
 
@@ -496,6 +513,49 @@ function DailyGroupEditModal({ group, employees, isField, onClose, onSaved }) {
     : String(group.records[0]?.report_role ?? "ADMIN").toUpperCase();
   const currentBatch = group[employeeKey];
   const currentPosition = (employee) => String(employee.employee_position ?? "").toUpperCase();
+  const currentCrewBatches = isField
+    ? [
+        ...new Set(
+          rows.flatMap((row) =>
+            Array.isArray(row.crew_batches)
+              ? row.crew_batches.map((batch) => String(batch ?? "").trim()).filter(Boolean)
+              : [],
+          ),
+        ),
+      ]
+    : [];
+  const previousCrewNames = Object.fromEntries(
+    rows.flatMap((row) => {
+      const batches = Array.isArray(row.crew_batches) ? row.crew_batches : [];
+      const names = Array.isArray(row.crew_names) ? row.crew_names : [];
+      return batches.map((batch, index) => [
+        String(batch ?? "").trim(),
+        String(names[index] ?? batch ?? "").trim(),
+      ]);
+    }),
+  );
+  const crewCandidates = employees.filter((employee) => {
+    const position = currentPosition(employee);
+    const eligiblePosition = position === "CREW" || position === "PMCOW";
+    return (
+      eligiblePosition &&
+      employee.no_batch !== currentBatch &&
+      (employee.is_active !== false || currentCrewBatches.includes(String(employee.no_batch)))
+    );
+  });
+  currentCrewBatches.forEach((batch) => {
+    if (!crewCandidates.some((employee) => String(employee.no_batch) === batch)) {
+      const employee = employees.find((candidate) => String(candidate.no_batch) === batch);
+      crewCandidates.push(
+        employee ?? {
+          no_batch: batch,
+          employee_name: previousCrewNames[batch] || batch,
+          employee_position: "",
+          is_active: false,
+        },
+      );
+    }
+  });
   const eligible = employees.filter((employee) => {
     const position = currentPosition(employee);
     if (role === "PMCOW") return position === "PMCOW";
@@ -512,6 +572,7 @@ function DailyGroupEditModal({ group, employees, isField, onClose, onSaved }) {
     report_date: String(group.report_date ?? "").slice(0, 10),
     clock_in: hhmm(group.clock_in),
     clock_out: hhmm(group.clock_out),
+    crew_batches: currentCrewBatches,
   });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -535,6 +596,17 @@ function DailyGroupEditModal({ group, employees, isField, onClose, onSaved }) {
         .update({
           [employeeKey]: form.employee,
           report_date: form.report_date,
+          ...(isField
+            ? {
+                crew_batches: form.crew_batches,
+                crew_names: form.crew_batches.map(
+                  (batch) =>
+                    employees.find((employee) => String(employee.no_batch) === batch)?.employee_name ||
+                    previousCrewNames[batch] ||
+                    batch,
+                ),
+              }
+            : {}),
           ...(isField
             ? {}
             : { clock_in: form.clock_in || null, clock_out: form.clock_out || null }),
@@ -609,9 +681,43 @@ function DailyGroupEditModal({ group, employees, isField, onClose, onSaved }) {
           </div>
         )}
         {isField && (
-          <p className="text-muted mb-3">
-            Data kehadiran dan rincian jam kerja dapat diedit dari tombol Edit di detail daily.
-          </p>
+          <fieldset className="mb-3">
+            <legend className="form-label">Crew yang dibawa PMCoW</legend>
+            <div className="border rounded p-2" style={{ maxHeight: 220, overflowY: "auto" }}>
+              {crewCandidates.length ? (
+                crewCandidates.map((employee) => {
+                  const batch = String(employee.no_batch);
+                  const checked = form.crew_batches.includes(batch);
+                  return (
+                    <label className="form-check d-block" key={batch}>
+                      <input
+                        className="form-check-input"
+                        type="checkbox"
+                        checked={checked}
+                        onChange={(event) =>
+                          setForm((current) => ({
+                            ...current,
+                            crew_batches: event.target.checked
+                              ? [...new Set([...current.crew_batches, batch])]
+                              : current.crew_batches.filter((selected) => selected !== batch),
+                          }))
+                        }
+                      />
+                      <span className="form-check-label">
+                        {employee.employee_name} ({batch})
+                        {employee.is_active === false && " — nonaktif, tercatat sebelumnya"}
+                      </span>
+                    </label>
+                  );
+                })
+              ) : (
+                <span className="text-muted">Belum ada crew aktif yang dapat dipilih.</span>
+              )}
+            </div>
+            <small className="text-muted d-block mt-1">
+              Crew nonaktif yang sudah tercatat tetap dapat dihapus, tetapi tidak dapat ditambahkan kembali.
+            </small>
+          </fieldset>
         )}
         <div className="d-flex justify-content-end gap-2">
           <button type="button" className="btn btn-secondary" onClick={onClose} disabled={saving}>Batal</button>
@@ -837,7 +943,10 @@ export default function SpvDailyPanel({
 
   const fieldGroups = useMemo(() => groupFieldRows(fieldSource), [fieldSource]);
 
-  const fieldCols = useMemo(() => fieldGroupColumns(batchMap), [batchMap]);
+  const fieldCols = useMemo(
+    () => fieldGroupColumns(batchMap, setEditingGroup),
+    [batchMap],
+  );
   const activeGroups =
     tab === "admin"
       ? adminGroups
