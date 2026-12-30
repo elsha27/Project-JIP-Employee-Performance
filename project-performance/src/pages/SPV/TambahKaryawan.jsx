@@ -340,6 +340,7 @@ export function EditKaryawan({ employee, employees = [], onSuccess, onCancel }) 
   const [form, setForm] = useState({
     employee_name: employee.employee_name ?? "",
     email: employee.email ?? "",
+    new_password: "",
     employee_position: POSITIONS.includes(currentPos) ? currentPos : employee.employee_position ?? "",
     admin_batch: employee.admin_batch ?? "",
     drafter_batch: employee.drafter_batch ?? "",
@@ -376,9 +377,13 @@ export function EditKaryawan({ employee, employees = [], onSuccess, onCancel }) 
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    setLoading(true);
     setError("");
 
+    if (form.new_password && form.new_password.length < 8) {
+      setError("Password baru harus terdiri dari minimal 8 karakter.");
+      return;
+    }
+    setLoading(true);
     try {
       const { data, error: updateError } = await supabase
         .from("employees")
@@ -418,6 +423,25 @@ export function EditKaryawan({ employee, employees = [], onSuccess, onCancel }) 
         }
         if (!emailData?.success) {
           throw new Error("Data profil tersimpan, tetapi fungsi pembaruan email tidak mengonfirmasi keberhasilan.");
+        }
+      }
+
+      if (form.new_password) {
+        const { data: passwordData, error: passwordError } = await supabase.functions.invoke(
+          "update-employee-password",
+          { body: { no_batch: employee.no_batch, password: form.new_password } },
+        );
+
+        if (passwordError) {
+          let message = passwordError.message;
+          if (passwordError.context instanceof Response) {
+            const responseBody = await passwordError.context.clone().json().catch(() => null);
+            message = responseBody?.error || message;
+          }
+          throw new Error(`Data profil tersimpan, tetapi password belum berhasil diganti: ${message}`);
+        }
+        if (!passwordData?.success) {
+          throw new Error("Data profil tersimpan, tetapi fungsi pembaruan password tidak mengonfirmasi keberhasilan.");
         }
       }
 
@@ -463,6 +487,29 @@ export function EditKaryawan({ employee, employees = [], onSuccess, onCancel }) 
             required
           />
           <small className="text-muted">Email ini juga menjadi email login karyawan.</small>
+        </div>
+
+        <div className="border rounded p-3 mb-3">
+          <h5 className="h6">Ganti password</h5>
+          <p className="small text-muted mb-2">
+            Kosongkan jika tidak ingin mengganti password.
+          </p>
+          {employee.user_id ? (
+            <>
+              <label className="form-label" htmlFor="edit-employee-new-password">Password</label>
+              <input
+                id="edit-employee-new-password"
+                type="password"
+                className="form-control mb-2"
+                autoComplete="new-password"
+                minLength={8}
+                value={form.new_password}
+                onChange={(e) => patch({ new_password: e.target.value })}
+              />
+            </>
+          ) : (
+            <small className="text-muted">Akun login karyawan belum terhubung.</small>
+          )}
         </div>
 
         <div className="mb-3">

@@ -28,3 +28,16 @@ It updates both the employee record and the linked Supabase Auth account.
 The new Auth email is confirmed immediately; the service-role key is read only
 inside the Edge Function and must never be added to frontend environment
 variables.
+
+## Resetting employee passwords
+
+Deploy the `update-employee-password` Edge Function to enable **Ganti** in the
+SPV employee table:
+
+```sh
+supabase functions deploy update-employee-password
+```
+
+Only an authenticated, active supervisor can use it. The function changes the
+linked Supabase Auth password and clears the legacy password value on the
+employee profile; existing passwords are never returned or displayed.

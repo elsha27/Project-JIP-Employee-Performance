@@ -46,7 +46,7 @@ export default function Login() {
 
       const { data: employee, error } = await supabase
         .from("employees")
-        .select("employee_position")
+        .select("employee_position, is_active")
         .eq("user_id", session.user.id)
         .maybeSingle();
 
@@ -55,7 +55,12 @@ export default function Login() {
         return;
       }
 
-      const target = resolveRouteByPosition(employee?.employee_position);
+      if (!employee || employee.is_active === false) {
+        await supabase.auth.signOut();
+        return;
+      }
+
+      const target = resolveRouteByPosition(employee.employee_position);
       if (target) navigate(target, { replace: true });
       else await supabase.auth.signOut();
     };
@@ -109,13 +114,18 @@ export default function Login() {
 
       const { data: authenticatedEmployee, error: employeeError } = await supabase
         .from("employees")
-        .select("employee_position")
+        .select("employee_position, is_active")
         .eq("user_id", authData.user.id)
         .maybeSingle();
 
       if (employeeError) {
         await supabase.auth.signOut();
         throw employeeError;
+      }
+
+      if (!authenticatedEmployee || authenticatedEmployee.is_active === false) {
+        await supabase.auth.signOut();
+        throw new Error("Akun karyawan tidak aktif. Hubungi supervisor.");
       }
 
       const target = resolveRouteByPosition(authenticatedEmployee?.employee_position);
@@ -182,13 +192,17 @@ export default function Login() {
 
       const { data: authenticatedEmployee, error: employeeError } = await supabase
         .from("employees")
-        .select("employee_position")
+        .select("employee_position, is_active")
         .eq("user_id", user.id)
         .maybeSingle();
 
       if (employeeError) {
         await supabase.auth.signOut();
         throw employeeError;
+      }
+      if (!authenticatedEmployee || authenticatedEmployee.is_active === false) {
+        await supabase.auth.signOut();
+        throw new Error("Akun karyawan tidak aktif. Hubungi supervisor.");
       }
       if (!resolveRouteByPosition(authenticatedEmployee?.employee_position)) {
         await supabase.auth.signOut();

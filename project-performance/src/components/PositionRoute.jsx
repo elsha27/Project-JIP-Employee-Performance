@@ -27,12 +27,13 @@ function PositionRoute({ allowPositions, children }) {
 
       const { data: employee } = await supabase
         .from("employees")
-        .select("employee_position")
+        .select("employee_position, is_active")
         .eq("user_id", session.user.id)
         .maybeSingle();
 
       const position = normalizePosition(employee?.employee_position);
-      if (active) setState(allowed.includes(position) ? "ok" : "denied");
+      const isActive = employee?.is_active !== false;
+      if (active) setState(isActive && allowed.includes(position) ? "ok" : "denied");
     };
 
     check();

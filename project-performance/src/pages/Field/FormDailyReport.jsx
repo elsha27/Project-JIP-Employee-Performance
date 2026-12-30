@@ -314,7 +314,7 @@ function FieldDailyReport() {
 
             const { data: crewData, error: crewError } = await supabase
                 .from('employees')
-                .select('no_batch, employee_name, employee_position')
+                .select('no_batch, employee_name, employee_position, is_active')
                 .in('employee_position', ['CREW', 'PMCOW'])
                 .not('employee_name', 'is', null)
                 .order('employee_name');
@@ -324,6 +324,7 @@ function FieldDailyReport() {
             } else {
                 setCrewOptions(
                     (crewData ?? [])
+                        .filter((e) => e.is_active !== false)
                         .map((e) => ({
                             no_batch: String(e.no_batch ?? '').trim(),
                             employee_name: String(e.employee_name ?? '').trim(),
@@ -561,6 +562,14 @@ function FieldDailyReport() {
             return fail('Tulis alasan di Catatan, contoh: Training BHT.');
         }
 
+        if (!form.crew.length || form.crew.some((batch) => !batch)) {
+            return fail('Pilih crew yang hadir untuk mencatat absensi mereka.');
+        }
+
+        if (new Set(form.crew).size !== form.crew.length) {
+            return fail('Setiap crew harus berbeda.');
+        }
+
         if (form.workStart && form.workEnd && form.workEnd <= form.workStart) {
             return fail('Jam selesai harus lebih besar dari jam mulai.');
         }
@@ -569,6 +578,9 @@ function FieldDailyReport() {
 
         try {
             const location = await verifyDailyLocation();
+            const nameMap = Object.fromEntries(
+                crewOptions.map((employee) => [employee.no_batch, employee.employee_name]),
+            );
             const { error } = await supabase.from('field_daily_reports').insert({
                 ...location,
                 report_date: form.reportDate,
@@ -583,8 +595,8 @@ function FieldDailyReport() {
                 work_end: form.workEnd || null,
                 overtime: false,
                 notes: form.notes.trim(),
-                crew_names: [],
-                crew_batches: [],
+                crew_names: form.crew.map((batch) => nameMap[batch]).filter(Boolean),
+                crew_batches: [...form.crew],
                 job: null,
                 start_joint: null,
                 end_joint: null,
@@ -1018,121 +1030,116 @@ function FieldDailyReport() {
                                     <strong>Hadir tanpa pekerjaan lapangan</strong>
                                     <small style={{ display: 'block' }}>
                                         Contoh: training BHT, rapat, standby. Tidak
-                                        perlu pilih crew dan SPK. Alasan wajib ditulis
-                                        di Catatan, dan kehadiran tetap tercatat.
+                                        perlu pilih SPK. Pilih crew yang hadir agar
+                                        absensinya ikut tercatat. Alasan wajib ditulis
+                                        di Catatan.
                                     </small>
                                 </span>
                             </label>
                         </section>
 
-                        {!form.attendanceOnly && (
-                            <>
-                                {/* ---------------- 02 PENUGASAN CREW ---------------- */}
-                                <section className="field-panel">
-                                    <div className="field-panel-heading">
-                                        <span className="field-step">02</span>
-                                        <div>
-                                            <h2>Penugasan crew</h2>
-                                            <p>
-                                                Pilih semua pekerja yang ikut bekerja,
-                                                termasuk pekerja dari tim lain.
-                                            </p>
-                                        </div>
-                                        <span className="field-count">
-                                            {form.crew.length} dipilih
-                                        </span>
-                                    </div>
+                        {/* ---------------- 02 PENUGASAN CREW ---------------- */}
+                        <section className="field-panel">
+                            <div className="field-panel-heading">
+                                <span className="field-step">02</span>
+                                <div>
+                                    <h2>{form.attendanceOnly ? 'Crew yang hadir' : 'Penugasan crew'}</h2>
+                                    <p>
+                                        {form.attendanceOnly
+                                            ? 'Pilih pekerja yang hadir agar absennya tercatat.'
+                                            : 'Pilih semua pekerja yang ikut bekerja, termasuk pekerja dari tim lain.'}
+                                    </p>
+                                </div>
+                                <span className="field-count">
+                                    {form.crew.length} dipilih
+                                </span>
+                            </div>
 
-                                    <div className="field-form-grid">
-                                        <label>
-                                            Jumlah crew yang ditugaskan <b>*</b>
-                                            <select
-                                                value={
-                                                    form.crew.length === 0
-                                                        ? ''
-                                                        : form.crew.length
-                                                }
-                                                onChange={(e) => updateCrewCount(e.target.value)}
-                                                required
-                                            >
-                                                <option value="">Pilih jumlah crew</option>
-                                                {Array.from(
-                                                    { length: assistantOptions.length },
-                                                    (_, i) => i + 1,
-                                                ).map((n) => (
-                                                    <option key={n} value={n}>
-                                                        {n} orang
-                                                    </option>
-                                                ))}
-                                            </select>
-                                        </label>
-                                    </div>
+                            <div className="field-form-grid">
+                                <label>
+                                    Jumlah crew {form.attendanceOnly ? 'yang hadir' : 'yang ditugaskan'} <b>*</b>
+                                    <select
+                                        value={form.crew.length === 0 ? '' : form.crew.length}
+                                        onChange={(e) => updateCrewCount(e.target.value)}
+                                        required
+                                    >
+                                        <option value="">Pilih jumlah crew</option>
+                                        {Array.from(
+                                            { length: assistantOptions.length },
+                                            (_, i) => i + 1,
+                                        ).map((n) => (
+                                            <option key={n} value={n}>
+                                                {n} orang
+                                            </option>
+                                        ))}
+                                    </select>
+                                </label>
+                            </div>
 
-                                    <div
-                                        className="field-crew-list"
+                            <div
+                                className="field-crew-list"
+                                style={{
+                                    display: 'grid',
+                                    gridTemplateColumns: 'minmax(0, 1fr)',
+                                    gap: 12,
+                                }}
+                            >
+                                {form.crew.map((member, index) => (
+                                    <label
+                                        className="field-crew-option"
+                                        key={index}
                                         style={{
                                             display: 'grid',
-                                            gridTemplateColumns: 'minmax(0, 1fr)',
-                                            gap: 12,
+                                            gridTemplateColumns:
+                                                '40px minmax(130px, 0.8fr) minmax(280px, 1.6fr)',
+                                            alignItems: 'center',
+                                            gap: 14,
+                                            width: '100%',
                                         }}
                                     >
-                                        {form.crew.map((member, index) => (
-                                            <label
-                                                className="field-crew-option"
-                                                key={index}
-                                                style={{
-                                                    display: 'grid',
-                                                    gridTemplateColumns:
-                                                        '40px minmax(130px, 0.8fr) minmax(280px, 1.6fr)',
-                                                    alignItems: 'center',
-                                                    gap: 14,
-                                                    width: '100%',
-                                                }}
-                                            >
-                                                <span className="field-avatar">
-                                                    {String(index + 1).padStart(2, '0')}
-                                                </span>
+                                        <span className="field-avatar">
+                                            {String(index + 1).padStart(2, '0')}
+                                        </span>
 
-                                                <span className="field-crew-name">
-                                                    Crew {index + 1}
-                                                    <small>
-                                                        Pilih nama pekerja yang ditugaskan
-                                                    </small>
-                                                </span>
+                                        <span className="field-crew-name">
+                                            Crew {index + 1}
+                                            <small>
+                                                {form.attendanceOnly
+                                                    ? 'Pilih pekerja yang hadir'
+                                                    : 'Pilih nama pekerja yang ditugaskan'}
+                                            </small>
+                                        </span>
 
-                                                <div style={{ width: '100%', minWidth: 0 }}>
-                                                    <SearchableSelect
-                                                        ariaLabel={`Nama crew ${index + 1}`}
-                                                        value={member}
-                                                        onChange={(value) =>
-                                                            updateCrewMember(index, value)
-                                                        }
-                                                        placeholder="Cari / pilih pekerja"
-                                                        required
-                                                        options={assistantOptions.map(
-                                                            (emp) => ({
-                                                                value: emp.no_batch,
-                                                                label: `${emp.employee_name}${emp.employee_position === 'PMCOW' ? ' (PMCoW, asisten)' : ''}`,
-                                                                disabled:
-                                                                    form.crew.includes(
-                                                                        emp.no_batch,
-                                                                    ) &&
-                                                                    member !== emp.no_batch,
-                                                            }),
-                                                        )}
-                                                    />
-                                                </div>
-                                            </label>
-                                        ))}
-                                    </div>
+                                        <div style={{ width: '100%', minWidth: 0 }}>
+                                            <SearchableSelect
+                                                ariaLabel={`Nama crew ${index + 1}`}
+                                                value={member}
+                                                onChange={(value) =>
+                                                    updateCrewMember(index, value)
+                                                }
+                                                placeholder="Cari / pilih pekerja"
+                                                required
+                                                options={assistantOptions.map((emp) => ({
+                                                    value: emp.no_batch,
+                                                    label: `${emp.employee_name}${emp.employee_position === 'PMCOW' ? ' (PMCoW, asisten)' : ''}`,
+                                                    disabled:
+                                                        form.crew.includes(emp.no_batch) &&
+                                                        member !== emp.no_batch,
+                                                }))}
+                                            />
+                                        </div>
+                                    </label>
+                                ))}
+                            </div>
 
-                                    <p className="field-hint">
-                                        Crew dipilih dari karyawan dengan posisi CREW atau
-                                        PMCOW di tabel employees. Nama crew yang dipilih
-                                        akan disimpan bersama daily report.
-                                    </p>
-                                </section>
+                            <p className="field-hint">
+                                Pilih crew aktif dengan posisi CREW atau PMCOW.
+                                Nama dan NIP crew akan disimpan bersama daily report.
+                            </p>
+                        </section>
 
+                        {!form.attendanceOnly && (
+                            <>
                                 {/* ---------------- 03 SPK DAN HASIL PEKERJAAN ---------------- */}
                                 <section className="field-panel">
                                     <div className="field-panel-heading">
